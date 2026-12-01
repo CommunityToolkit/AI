@@ -17,7 +17,7 @@ All packages include **.NET Standard 2.0 and .NET 10** assets. Package IDs start
 | [AzureContentUnderstanding](src/AzureContentUnderstanding/README.md) | `ContentUnderstandingExtractionClient` | Document text, tables and layout from a Content Understanding analyzer | Azure; analyzer-supported document formats |
 | [AzureDocumentIntelligence](src/AzureDocumentIntelligence/README.md) | `DocumentIntelligenceExtractionClient` | OCR, layout, tables and optional figure downloads | Azure; model-supported document formats |
 | [Mistral](src/Mistral/README.md) | `MistralDocumentExtractionClient` | Native Mistral OCR page text, tables and images, directly or through Microsoft Foundry | Hosted; endpoint-supported documents and images |
-| [VisionLanguageModel](src/VisionLanguageModel/README.md) | `VisionLanguageModelDocumentExtractionClient` | Free-form transcription or structured tables with your own capable `IChatClient` | Local or hosted backend; original PDF/image bytes in one request, with format support required from the adapter/API/model |
+| [VisionLanguageModel](src/VisionLanguageModel/README.md) | `VisionLanguageModelDocumentExtractionClient` | Free-form transcription or structured tables with your own capable `IChatClient`; optional caller-supplied page rendering and reply decoding | Local or hosted backend; original PDF/image bytes in one request, or one request per caller-rendered page |
 
 Azure and Mistral providers upload document content to the configured service and
 can incur charges. Vision Language Model sends original PDF/image bytes to your chosen backend
