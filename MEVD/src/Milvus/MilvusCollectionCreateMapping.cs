@@ -64,7 +64,7 @@ internal static class MilvusCollectionCreateMapping
         foreach (var property in GetFullTextProperties(model))
         {
             var bm25FieldName = GetBm25FieldName(property);
-            schema.Functions.Add(FunctionSchema.CreateBm25(bm25FieldName, property.StorageName, bm25FieldName));
+            schema.Functions.Add(new Function(bm25FieldName, FunctionType.Bm25, new[] { property.StorageName }, new[] { bm25FieldName }));
         }
         return schema;
     }
