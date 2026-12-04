@@ -4,7 +4,7 @@
     <AssemblyName>CommunityToolkit.DocumentExtraction.VisionLanguageModel</AssemblyName>
     <RootNamespace>$(AssemblyName)</RootNamespace>
     <Title>Vision language model document extraction provider</Title>
-    <Description>Vision language model extraction through an application-supplied Microsoft.Extensions.AI IChatClient. The adapter, API and model must support original PDF/image inputs; structured extraction also requires schema-based responses.</Description>
+    <Description>Document extraction for PDFs and images using any vision-capable Microsoft.Extensions.AI IChatClient.</Description>
   </PropertyGroup>
   <ItemGroup>
     <None Remove="skills\ctk-document-extraction-vision-language-model\SKILL.md" />

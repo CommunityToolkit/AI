@@ -31,23 +31,16 @@ The following NuGet packages have been published:
 
 ## Document extraction providers
 
-The [document extraction providers](DocumentExtraction/README.md) extract text,
-tables, images and source locations into a common `ExtractionDocument` graph.
-Choose lightweight PdfPig for existing PDF text. Local model-driven layout,
-rendering and OCR/table inference are deferred to a separate advanced companion;
-they are not dependencies of these five providers. Azure
-Content Understanding and Document Intelligence provide hosted document analysis;
-their native SDK clients expose `AsDocumentExtractionClient()` through the
-corresponding Toolkit namespaces.
-One Mistral package and `MistralDocumentExtractionClient` support native OCR
-through direct Mistral or Microsoft Foundry endpoints, with configurable operation
-URI, model and API-key or Entra authentication. Vision Language Model forwards original PDF or
-image bytes in one request through an application-supplied `IChatClient`, without
-local PDF rendering. Its adapter/API/model must support the requested file format;
-image support alone does not establish PDF support. See the provider guide for installation, hosting
-requirements and complete examples. These explicitly experimental preview
-packages include .NET Standard 2.0 and .NET 10 assets; the component guide
-explains `CTDE0001` opt-in and other experimental diagnostics.
+Extract text, tables and page locations from PDFs and images with one API, using a local
+parser, a vision model or a cloud OCR service. See the [document extraction guide](DocumentExtraction/README.md).
+
+| Package | Version | Downloads |
+| --- | --- | --- |
+| [CommunityToolkit.DocumentExtraction.PdfPig] | ![PdfPig Version][v-de-pdfpig] | ![PdfPig Downloads][d-de-pdfpig] |
+| [CommunityToolkit.DocumentExtraction.AzureDocumentIntelligence] | ![AzureDocumentIntelligence Version][v-de-azuredocumentintelligence] | ![AzureDocumentIntelligence Downloads][d-de-azuredocumentintelligence] |
+| [CommunityToolkit.DocumentExtraction.AzureContentUnderstanding] | ![AzureContentUnderstanding Version][v-de-azurecontentunderstanding] | ![AzureContentUnderstanding Downloads][d-de-azurecontentunderstanding] |
+| [CommunityToolkit.DocumentExtraction.Mistral] | ![Mistral Version][v-de-mistral] | ![Mistral Downloads][d-de-mistral] |
+| [CommunityToolkit.DocumentExtraction.VisionLanguageModel] | ![VisionLanguageModel Version][v-de-visionlanguagemodel] | ![VisionLanguageModel Downloads][d-de-visionlanguagemodel] |
 
 ## Running Live Tests
 
@@ -88,6 +81,12 @@ The Vector Data connectors in this toolkit were initially part of the [Semantic 
 [CommunityToolkit.VectorData.SqliteVec]: https://www.nuget.org/packages/CommunityToolkit.VectorData.SqliteVec
 [CommunityToolkit.VectorData.Weaviate]: https://www.nuget.org/packages/CommunityToolkit.VectorData.Weaviate
 
+[CommunityToolkit.DocumentExtraction.PdfPig]: https://www.nuget.org/packages/CommunityToolkit.DocumentExtraction.PdfPig
+[CommunityToolkit.DocumentExtraction.AzureDocumentIntelligence]: https://www.nuget.org/packages/CommunityToolkit.DocumentExtraction.AzureDocumentIntelligence
+[CommunityToolkit.DocumentExtraction.AzureContentUnderstanding]: https://www.nuget.org/packages/CommunityToolkit.DocumentExtraction.AzureContentUnderstanding
+[CommunityToolkit.DocumentExtraction.Mistral]: https://www.nuget.org/packages/CommunityToolkit.DocumentExtraction.Mistral
+[CommunityToolkit.DocumentExtraction.VisionLanguageModel]: https://www.nuget.org/packages/CommunityToolkit.DocumentExtraction.VisionLanguageModel
+
 <!-- Version badges -->
 [v-azureaisearch]: https://badgen.net/nuget/v/CommunityToolkit.VectorData.AzureAISearch
 [v-azurecosmosdb]: https://badgen.net/nuget/v/CommunityToolkit.VectorData.AzureCosmosDB
@@ -102,6 +101,12 @@ The Vector Data connectors in this toolkit were initially part of the [Semantic 
 [v-sqlitevec]: https://badgen.net/nuget/v/CommunityToolkit.VectorData.SqliteVec
 [v-weaviate]: https://badgen.net/nuget/v/CommunityToolkit.VectorData.Weaviate
 
+[v-de-pdfpig]: https://badgen.net/nuget/v/CommunityToolkit.DocumentExtraction.PdfPig/pre
+[v-de-azuredocumentintelligence]: https://badgen.net/nuget/v/CommunityToolkit.DocumentExtraction.AzureDocumentIntelligence/pre
+[v-de-azurecontentunderstanding]: https://badgen.net/nuget/v/CommunityToolkit.DocumentExtraction.AzureContentUnderstanding/pre
+[v-de-mistral]: https://badgen.net/nuget/v/CommunityToolkit.DocumentExtraction.Mistral/pre
+[v-de-visionlanguagemodel]: https://badgen.net/nuget/v/CommunityToolkit.DocumentExtraction.VisionLanguageModel/pre
+
 <!-- Download badges -->
 [d-azureaisearch]: https://badgen.net/nuget/dt/CommunityToolkit.VectorData.AzureAISearch
 [d-azurecosmosdb]: https://badgen.net/nuget/dt/CommunityToolkit.VectorData.AzureCosmosDB
@@ -115,3 +120,8 @@ The Vector Data connectors in this toolkit were initially part of the [Semantic 
 [d-sqlserver]: https://badgen.net/nuget/dt/CommunityToolkit.VectorData.SqlServer
 [d-sqlitevec]: https://badgen.net/nuget/dt/CommunityToolkit.VectorData.SqliteVec
 [d-weaviate]: https://badgen.net/nuget/dt/CommunityToolkit.VectorData.Weaviate
+[d-de-pdfpig]: https://badgen.net/nuget/dt/CommunityToolkit.DocumentExtraction.PdfPig
+[d-de-azuredocumentintelligence]: https://badgen.net/nuget/dt/CommunityToolkit.DocumentExtraction.AzureDocumentIntelligence
+[d-de-azurecontentunderstanding]: https://badgen.net/nuget/dt/CommunityToolkit.DocumentExtraction.AzureContentUnderstanding
+[d-de-mistral]: https://badgen.net/nuget/dt/CommunityToolkit.DocumentExtraction.Mistral
+[d-de-visionlanguagemodel]: https://badgen.net/nuget/dt/CommunityToolkit.DocumentExtraction.VisionLanguageModel
