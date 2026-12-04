@@ -10,7 +10,7 @@ namespace CommunityToolkit.DocumentExtraction.VisionLanguageModel;
 public sealed class RenderedPage
 {
     /// <summary>Creates a rendered page.</summary>
-    /// <param name="image">The page image to send to the model.</param>
+    /// <param name="image">The page image to send to the model. Must be <c>image/*</c> content.</param>
     /// <param name="page">The source page the image was rendered from, used as the provenance of the page's content.</param>
     public RenderedPage(DataContent image, ExtractionDocumentSourcePage page)
     {

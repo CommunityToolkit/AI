@@ -169,7 +169,7 @@ public sealed class VisionLanguageModelClientOptionsTests
     [Theory]
     [InlineData(null, "text/markdown")]
     [InlineData("text/html", "text/html")]
-    public async Task ReplyDecoding_PassesReplyToDecoder_AndAttributesUnsourcedContentToTheReply(string? mediaType, string expectedMediaType)
+    public async Task ReplyDecoding_PassesReplyToDecoder_AndAttributesEverythingToTheReplyFrameFirst(string? mediaType, string expectedMediaType)
     {
         const string reply = "# Title\n\n| a | b |\n|---|---|\n| 1 | 2 |\n";
         object nativeResponse = new();
@@ -194,7 +194,7 @@ public sealed class VisionLanguageModelClientOptionsTests
         Assert.Same(nativeResponse, section.Sources[0].GetRawRepresentation());
         Assert.Equal(2, section.Elements.Count);
         Assert.Same(section.Sources[0], Assert.Single(section.Elements[0].Sources));
-        Assert.Same(FakeDecoder.DecoderSource, Assert.Single(section.Elements[1].Sources));
+        Assert.Equal([section.Sources[0], FakeDecoder.DecoderSource], section.Elements[1].Sources);
         Assert.Single(section.Elements.OfType<ExtractionDocumentTableElement>());
         client.Dispose();
         Assert.Equal(0, decoder.DisposeCalls);
@@ -262,7 +262,7 @@ public sealed class VisionLanguageModelClientOptionsTests
         for (int i = 0; i < 2; i++)
         {
             Assert.Same(rendered[i].Page, Assert.Single(document.Sections[i].Sources).Page);
-            Assert.Same(rendered[i].Page, document.Sections[i].Elements[0].Sources[0].Page);
+            Assert.All(document.Sections[i].Elements, element => Assert.Same(rendered[i].Page, element.Sources[0].Page));
         }
 
         Assert.Equal(2, document.Sections.SelectMany(section => section.Elements).OfType<ExtractionDocumentTableElement>().Count());
@@ -327,19 +327,105 @@ public sealed class VisionLanguageModelClientOptionsTests
         await Assert.ThrowsAsync<NotSupportedException>(() => client.ExtractAsync(new MemoryStream([1]), "doc.docx", "application/msword"));
     }
 
-    [Fact]
-    public async Task PageRendering_RejectsPagesTheModelCannotRead()
+    [Theory]
+    [InlineData("text/plain")]
+    [InlineData("application/pdf")]
+    public async Task PageRendering_RejectsRenderedPagesThatAreNotImages(string pageMediaType)
     {
-        static async IAsyncEnumerable<RenderedPage> TextPages(Stream stream, string mediaType, [EnumeratorCancellation] CancellationToken token)
+        async IAsyncEnumerable<RenderedPage> NonImagePages(Stream stream, string mediaType, [EnumeratorCancellation] CancellationToken token)
         {
             await Task.Yield();
-            yield return new RenderedPage(new DataContent(new byte[] { 1 }, "text/plain"), new ExtractionDocumentSourcePage("p1", 1));
+            yield return new RenderedPage(new DataContent(new byte[] { 1 }, pageMediaType), new ExtractionDocumentSourcePage("p1", 1));
         }
 
         var chat = new RecordingChatClient();
-        using var client = new VisionLanguageModelDocumentExtractionClient(chat, new() { PageRendering = new(TextPages) });
-        await Assert.ThrowsAsync<NotSupportedException>(() => client.ExtractAsync(new MemoryStream([1]), "a.pdf", "application/pdf"));
+        using var client = new VisionLanguageModelDocumentExtractionClient(chat, new() { PageRendering = new(NonImagePages) });
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => client.ExtractAsync(new MemoryStream([1]), "a.pdf", "application/pdf"));
+        Assert.Contains($"'{pageMediaType}' for 'a.pdf' page 1", error.Message);
         Assert.Empty(chat.Requests);
+    }
+
+    [Fact]
+    public async Task PageRendering_EmptyStructuredReply_KeepsThePage()
+    {
+        var first = RecordingChatClient.Response("""{"pages":[{"markdown":"one"}]}""");
+        var blank = RecordingChatClient.Response("""{"pages":[]}""");
+        var third = RecordingChatClient.Response("""{"pages":[{"markdown":"three"}]}""");
+        var rendered = new List<RenderedPage>();
+        using var client = new VisionLanguageModelDocumentExtractionClient(new RecordingChatClient(first, blank, third), new()
+        {
+            UseStructuredOutput = true,
+            PageRendering = new((stream, mediaType, token) => Record(Pages(3, token), rendered)),
+        });
+        var document = await client.ExtractAsync(new MemoryStream([1]), "report.pdf", "application/pdf");
+
+        Assert.Equal(rendered.Select(page => page.Page), document.SourcePages);
+        Assert.Equal([rendered[0].Page, rendered[2].Page], document.Sections.Select(section => Assert.Single(section.Sources).Page));
+        Assert.Equal([first, blank, third], Assert.IsType<List<ChatResponse>>(document.RawRepresentation));
+    }
+
+    [Fact]
+    public async Task ReplyDecoding_PreSourcedDecoderSection_StillReferencesTheRenderedPage()
+    {
+        var decoderPage = new ExtractionDocumentSourcePage("reply", 1);
+        var decoder = new DelegateDecoder(identifier =>
+        {
+            var section = new ExtractionDocumentSection();
+            section.Sources.Add(new ExtractionDocumentSourceReference(decoderPage));
+            section.Elements.Add(new ExtractionDocumentTextElement(new TextContent("text")));
+            var result = new ExtractionDocument(identifier);
+            result.SourcePages.Add(decoderPage);
+            result.Sections.Add(section);
+            return result;
+        });
+        var rendered = new List<RenderedPage>();
+        using var client = new VisionLanguageModelDocumentExtractionClient(
+            new RecordingChatClient(Finished("one", "stop"), Finished("two", "stop")), new()
+            {
+                ReplyDecoding = new(decoder),
+                PageRendering = new((stream, mediaType, token) => Record(TwoPages(stream, mediaType, token), rendered)),
+            });
+        var document = await client.ExtractAsync(new MemoryStream([1]), "report.pdf", "application/pdf");
+
+        Assert.Equal(rendered.Select(page => page.Page), document.SourcePages);
+        for (int i = 0; i < 2; i++)
+        {
+            var section = document.Sections[i];
+            Assert.Equal([rendered[i].Page, decoderPage], section.Sources.Select(source => source.Page));
+            Assert.Same(rendered[i].Page, Assert.Single(section.Elements[0].Sources).Page);
+        }
+    }
+
+    [Fact]
+    public async Task ReplyDecoding_AttributesNestedSectionsAndTableCells()
+    {
+        var decoderSource = new ExtractionDocumentSourceReference(new ExtractionDocumentSourcePage("reply", null));
+        var header = new ExtractionDocumentTableCell(new ExtractionDocumentTextElement(new TextContent("h")), 1, 2, "columnHeader");
+        header.Sources.Add(decoderSource);
+        var table = new ExtractionDocumentTableElement(null, 2, 2);
+        table.Cells[0, 0] = header;
+        table.Cells[1, 0] = new ExtractionDocumentTableCell(new ExtractionDocumentTextElement(new TextContent("a")));
+        var nested = new ExtractionDocumentSection();
+        nested.Elements.Add(table);
+        var decoder = new DelegateDecoder(identifier =>
+        {
+            var outer = new ExtractionDocumentSection();
+            outer.Elements.Add(nested);
+            var result = new ExtractionDocument(identifier);
+            result.Sections.Add(outer);
+            return result;
+        });
+        using var client = new VisionLanguageModelDocumentExtractionClient(
+            new RecordingChatClient(Finished("| h |", "stop")), new() { ReplyDecoding = new(decoder) });
+        var document = await client.ExtractAsync(new MemoryStream([1]), "scan.png", "image/png");
+
+        var frame = Assert.Single(document.Sections[0].Sources);
+        Assert.Same(frame, Assert.Single(nested.Sources));
+        Assert.Same(frame, Assert.Single(table.Sources));
+        Assert.Equal([frame, decoderSource], header.Sources);
+        Assert.Same(frame, Assert.Single(header.Content!.Sources));
+        Assert.Same(frame, Assert.Single(table.Cells[1, 0]!.Sources));
+        Assert.Same(frame, Assert.Single(table.Cells[1, 0]!.Content!.Sources));
     }
 
     private static ChatResponse Finished(string text, string? finishReason)
@@ -348,7 +434,15 @@ public sealed class VisionLanguageModelClientOptionsTests
     private static async IAsyncEnumerable<RenderedPage> TwoPages(Stream stream, string mediaType, [EnumeratorCancellation] CancellationToken token)
     {
         Assert.Equal(0, stream.Position);
-        for (int number = 1; number <= 2; number++)
+        await foreach (var page in Pages(2, token))
+        {
+            yield return page;
+        }
+    }
+
+    private static async IAsyncEnumerable<RenderedPage> Pages(int count, [EnumeratorCancellation] CancellationToken token)
+    {
+        for (int number = 1; number <= count; number++)
         {
             await Task.Yield();
             token.ThrowIfCancellationRequested();
@@ -366,6 +460,13 @@ public sealed class VisionLanguageModelClientOptionsTests
             rendered.Add(page);
             yield return page;
         }
+    }
+
+    private sealed class DelegateDecoder(Func<string, ExtractionDocument> decode) : DocumentExtractionClient
+    {
+        public override Task<ExtractionDocument> ExtractAsync(
+            Stream document, string identifier, string mediaType, DocumentExtractionOptions? options = null, CancellationToken cancellationToken = default)
+            => Task.FromResult(decode(identifier));
     }
 
     /// <summary>Stands in for a community Markdown provider: a heading element and a table element, with content but only the table sourced.</summary>

@@ -6,8 +6,9 @@ namespace CommunityToolkit.DocumentExtraction.VisionLanguageModel;
 /// <summary>Renders documents into page images that are sent to the model one page per request.</summary>
 /// <remarks>
 /// Use this for models or chat clients that accept images but not the original format, such as PDF. Rendering settings
-/// such as resolution belong to the renderer. Sections from each page reference that page's
-/// <see cref="RenderedPage.Page"/>, and the result's raw representation is the list of per-page chat responses.
+/// such as resolution belong to the renderer. Rendered images must be <c>image/*</c> content. Every rendered
+/// <see cref="RenderedPage.Page"/> is listed in the result's source pages, even when the model returns no content for it;
+/// sections from each page reference that page, and the result's raw representation is the list of per-page chat responses.
 /// </remarks>
 public sealed class PageRenderingOptions
 {

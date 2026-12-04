@@ -8,8 +8,9 @@ namespace CommunityToolkit.DocumentExtraction.VisionLanguageModel;
 /// <summary>Decodes a vision language model's free-form reply with another document extraction client.</summary>
 /// <remarks>
 /// The model's reply text is passed to <see cref="Decoder"/> as a UTF-8 stream of <see cref="MediaType"/>, such as a
-/// Markdown or HTML extraction client. Elements and sections the decoder returns without sources are attributed to the
-/// model reply, and the decoded document's raw representation is the <see cref="Microsoft.Extensions.AI.ChatResponse"/>.
+/// Markdown or HTML extraction client. Every section, element and table cell the decoder returns references the page the
+/// reply was read from first; the decoder's own references are kept after it. The decoded document's source pages are the
+/// input's pages, and its raw representation is the <see cref="Microsoft.Extensions.AI.ChatResponse"/>.
 /// Empty or whitespace replies are not decoded.
 /// </remarks>
 public sealed class ReplyDecodingOptions

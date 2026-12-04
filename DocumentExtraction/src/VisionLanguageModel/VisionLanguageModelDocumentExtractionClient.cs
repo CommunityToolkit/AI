@@ -136,8 +136,18 @@ public sealed class VisionLanguageModelDocumentExtractionClient : DocumentExtrac
                 throw new InvalidOperationException($"The page renderer returned a null page for '{identifier}'.");
             }
 
-            EnsureSupported(rendered.Image.MediaType);
             string location = $"page {rendered.Page.PageNumber ?? ordinal}";
+            if (!rendered.Image.MediaType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException(
+                    $"The page renderer returned '{rendered.Image.MediaType}' for '{identifier}' {location}; rendered pages must be image/* content.");
+            }
+
+            if (!output.SourcePages.Contains(rendered.Page))
+            {
+                output.SourcePages.Add(rendered.Page);
+            }
+
             ExtractionDocument page = await ExtractImageAsync(rendered.Image, identifier, rendered.Page, location, request, cancellationToken)
                 .ConfigureAwait(false);
             responses.Add((ChatResponse)page.RawRepresentation!);
@@ -315,29 +325,54 @@ public sealed class VisionLanguageModelDocumentExtractionClient : DocumentExtrac
         ExtractionDocument decoded = await _decoder!.ExtractAsync(reply, identifier, _decodedMediaType!, cancellationToken: cancellationToken)
             .ConfigureAwait(false) ?? throw new InvalidOperationException("The reply decoder returned no document.");
         cancellationToken.ThrowIfCancellationRequested();
-        if (!decoded.SourcePages.Contains(reference.Page))
-        {
-            decoded.SourcePages.Add(reference.Page);
-        }
 
+        // The decoder's pages describe the reply text, not the input; its references stay reachable after the input's page.
+        decoded.SourcePages.Clear();
+        decoded.SourcePages.Add(reference.Page);
         foreach (ExtractionDocumentSection section in decoded.Sections)
         {
-            if (section.Sources.Count == 0)
-            {
-                section.Sources.Add(reference);
-            }
-
-            foreach (ExtractionDocumentElement element in section.Elements)
-            {
-                if (element.Sources.Count == 0)
-                {
-                    element.Sources.Add(reference);
-                }
-            }
+            AttributeToPage(section, reference);
         }
 
         decoded.RawRepresentation = response;
         return decoded;
+    }
+
+    private static void AttributeToPage(ExtractionDocumentElement element, ExtractionDocumentSourceReference reference)
+    {
+        PrependSource(element.Sources, reference);
+        switch (element)
+        {
+            case ExtractionDocumentSection section:
+                foreach (ExtractionDocumentElement child in section.Elements)
+                {
+                    AttributeToPage(child, reference);
+                }
+
+                break;
+            case ExtractionDocumentTableElement table:
+                foreach (ExtractionDocumentTableCell? cell in table.Cells)
+                {
+                    if (cell is not null)
+                    {
+                        PrependSource(cell.Sources, reference);
+                        if (cell.Content is { } content)
+                        {
+                            AttributeToPage(content, reference);
+                        }
+                    }
+                }
+
+                break;
+        }
+    }
+
+    private static void PrependSource(List<ExtractionDocumentSourceReference> sources, ExtractionDocumentSourceReference reference)
+    {
+        if (!sources.Contains(reference))
+        {
+            sources.Insert(0, reference);
+        }
     }
 
     private static void EnsureSupported(string mediaType)

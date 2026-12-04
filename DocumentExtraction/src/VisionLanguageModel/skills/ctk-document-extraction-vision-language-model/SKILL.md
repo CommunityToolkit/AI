@@ -91,8 +91,9 @@ explicitly, but valid JSON/schema alone still does not prove complete coverage.
 
 Freeform (default) yields literal whole-document text, not parsed shared tables,
 unless `ReplyDecoding` hands the reply to an app-supplied Markdown/HTML
-extraction client; then the decoder's headings and tables are returned, attributed
-to the reply. The Toolkit ships no such parser.
+extraction client; then the decoder's headings and tables are returned, each
+referencing the source page first with the decoder's references kept after it.
+The Toolkit ships no such parser.
 Structured mode maps model-reported pages, table anchors/spans/roles, or literal
 table Markdown. A literal table has zero addressed cells and a zero-by-zero grid;
 empty cell arrays can also produce an empty grid. Do not call grid/header/span
@@ -127,6 +128,7 @@ Construction options, captured at construction:
 - `ReplyDecoding`: an app-supplied decoder and reply media type; freeform only.
 - `PageRendering`: an app-supplied renderer and the media types it renders
   (default `application/pdf`); use it when the backend accepts images but not PDFs.
+  Rendered pages must be `image/*`, and every rendered page is a source page.
 
 Request `DocumentExtractionOptions.ExtractorName` becomes
 `ChatOptions.ModelId`; genuine response `ModelId` remains available.

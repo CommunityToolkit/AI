@@ -169,8 +169,10 @@ public static class OcrModelExtraction
 }
 ```
 
-Each page is one chat request, in page order. Sections from a page reference
-that page's `RenderedPage.Page`, so page numbers and pixel dimensions come from
+Each page is one chat request, in page order, and each rendered image must be
+`image/*`. Every `RenderedPage.Page` is listed in the result's `SourcePages`,
+even when the model returns nothing for that page, and sections from a page
+reference it, so page numbers and pixel dimensions come from
 your renderer rather than the model. The merged document's `RawRepresentation`
 is a `List<ChatResponse>` with one response per page. Only `application/pdf` is
 rendered by default; add other media types to `PageRendering.MediaTypes`, and
@@ -179,8 +181,10 @@ budgets belong to the renderer.
 
 `ReplyDecoding` passes each non-blank reply to the decoder as a UTF-8 stream of
 `ReplyDecoding.MediaType` (default `text/markdown`; use `text/html` for HTML
-replies). Sections and elements the decoder returns without sources are
-attributed to the reply, and `RawRepresentation` remains the `ChatResponse`.
+replies). Every section, element and table cell the decoder returns references
+the page the reply was read from first, and the decoder's own references are
+kept after it. `SourcePages` lists the input's pages, not the decoder's, and
+`RawRepresentation` remains the `ChatResponse`.
 The decoder is borrowed and is not disposed. Decoding applies to free-form
 replies only; combining it with `UseStructuredOutput` throws `ArgumentException`.
 
