@@ -3,9 +3,8 @@
 
 using ChromaDB.Client;
 using CommunityToolkit.VectorData.Chroma;
-using DotNet.Testcontainers.Builders;
-using DotNet.Testcontainers.Containers;
 using Microsoft.Extensions.VectorData;
+using Testcontainers.Chroma;
 using VectorData.ConformanceTests.Support;
 
 namespace Chroma.ConformanceTests.Support;
@@ -14,21 +13,15 @@ namespace Chroma.ConformanceTests.Support;
 
 internal sealed class ChromaTestStore : TestStore
 {
-    private const ushort ChromaPort = 8000;
-
     public static ChromaTestStore Instance { get; } = new();
 
     // Chroma indexes vectors with HNSW only
     public override string DefaultIndexKind => IndexKind.Hnsw;
 
     // Only when no external instance is configured, see ChromaTestEnvironment.
-    private readonly IContainer? _container = ChromaTestEnvironment.IsConnectionStringDefined
+    private readonly ChromaContainer? _container = ChromaTestEnvironment.IsConnectionStringDefined
         ? null
-        : new ContainerBuilder("chromadb/chroma:1.5.9")
-            .WithPortBinding(ChromaPort, assignRandomHostPort: true)
-            .WithWaitStrategy(Wait.ForUnixContainer()
-                .UntilHttpRequestIsSucceeded(request => request.ForPath("/api/v2/heartbeat").ForPort(ChromaPort)))
-            .Build();
+        : new ChromaBuilder("chromadb/chroma:1.5.9").Build();
 
     private ChromaClient? _client;
 
@@ -60,8 +53,7 @@ internal sealed class ChromaTestStore : TestStore
         if (this._container is not null)
         {
             await this._container.StartAsync();
-            options = new ChromaConfigurationOptions(
-                new UriBuilder(Uri.UriSchemeHttp, this._container.Hostname, this._container.GetMappedPublicPort(ChromaPort)).ToString());
+            options = new ChromaConfigurationOptions(this._container.GetBaseAddress());
         }
         else
         {
