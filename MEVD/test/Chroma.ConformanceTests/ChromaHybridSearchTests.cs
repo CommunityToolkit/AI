@@ -17,7 +17,7 @@ public class ChromaHybridSearchTests(ChromaHybridSearchTests.VectorAndStringFixt
         IClassFixture<ChromaHybridSearchTests.VectorAndStringFixture>,
         IClassFixture<ChromaHybridSearchTests.MultiTextFixture>
 {
-    private const string SkipReason = "Hybrid search needs sparse vector indexes: set Chroma:ConnectionString to distributed Chroma, the one Chroma Cloud runs on, like https://api.trychroma.com or an address with Distributed=true, or to a server that declares sparse vector indexes, to run it.";
+    private const string SkipReason = "Hybrid search needs sparse vector indexes: set Chroma:ConnectionString to distributed Chroma, the one Chroma Cloud runs on, with Distributed=true, or to a server that declares sparse vector indexes, to run it.";
 
     public override Task HybridSearchAsync()
     {

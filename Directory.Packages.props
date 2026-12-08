@@ -12,7 +12,7 @@
     <PackageVersion Include="Microsoft.Extensions.VectorData.ConformanceTests" Version="10.8.2" />
 
     <PackageVersion Include="Azure.Search.Documents" Version="11.7.0" />
-    <PackageVersion Include="ChromaDotNet.Client" Version="2.20.0" />
+    <PackageVersion Include="ChromaDotNet.Client" Version="2.23.1" />
     <PackageVersion Include="Microsoft.Azure.Cosmos" Version="3.61.0" />
     <PackageVersion Include="Microsoft.Data.SqlClient" Version="6.1.6" />
     <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="10.0.13" />
@@ -53,13 +53,14 @@
     <PackageVersion Include="coverlet.collector" Version="8.0.1" />
     <PackageVersion Include="Humanizer" Version="3.0.10" />
     <PackageVersion Include="Moq" Version="4.20.72" />
-    <PackageVersion Include="Testcontainers" Version="4.14.0" />
-    <PackageVersion Include="Testcontainers.CosmosDb" Version="4.14.0" />
-    <PackageVersion Include="Testcontainers.Milvus" Version="4.14.0" />
-    <PackageVersion Include="Testcontainers.MsSql" Version="4.14.0" />
-    <PackageVersion Include="Testcontainers.PostgreSql" Version="4.14.0" />
-    <PackageVersion Include="Testcontainers.Qdrant" Version="4.14.0" />
-    <PackageVersion Include="Testcontainers.Redis" Version="4.14.0" />
+    <PackageVersion Include="Testcontainers" Version="4.17.0" />
+    <PackageVersion Include="Testcontainers.Chroma" Version="4.17.0" />
+    <PackageVersion Include="Testcontainers.CosmosDb" Version="4.17.0" />
+    <PackageVersion Include="Testcontainers.Milvus" Version="4.17.0" />
+    <PackageVersion Include="Testcontainers.MsSql" Version="4.17.0" />
+    <PackageVersion Include="Testcontainers.PostgreSql" Version="4.17.0" />
+    <PackageVersion Include="Testcontainers.Qdrant" Version="4.17.0" />
+    <PackageVersion Include="Testcontainers.Redis" Version="4.17.0" />
   </ItemGroup>
 
 </Project>
