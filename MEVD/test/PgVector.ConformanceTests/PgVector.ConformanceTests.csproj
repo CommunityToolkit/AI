@@ -12,6 +12,11 @@
 
   <ItemGroup>
     <PackageReference Include="Testcontainers.PostgreSql" />
+    <!-- As in PgVector.csproj: Npgsql 8.0 is the last to support .NET Framework. Without this, central transitive pinning
+         would force the central (modern .NET only) version onto the .NET Framework build. -->
+    <PackageReference Include="Npgsql">
+      <VersionOverride Condition="!$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net8.0'))">8.0.7</VersionOverride>
+    </PackageReference>
     <PackageReference Include="Microsoft.Extensions.Configuration" />
     <PackageReference Include="Microsoft.Extensions.Configuration.EnvironmentVariables" />
     <PackageReference Include="Microsoft.Extensions.Configuration.Json" />
