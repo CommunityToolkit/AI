@@ -3,9 +3,8 @@
 
 using ChromaDB.Client;
 using CommunityToolkit.VectorData.Chroma;
-using DotNet.Testcontainers.Builders;
-using DotNet.Testcontainers.Containers;
 using Microsoft.Extensions.VectorData;
+using Testcontainers.Chroma;
 using VectorData.ConformanceTests.Support;
 
 namespace Chroma.ConformanceTests.Support;
@@ -14,21 +13,15 @@ namespace Chroma.ConformanceTests.Support;
 
 internal sealed class ChromaTestStore : TestStore
 {
-    private const ushort ChromaPort = 8000;
-
     public static ChromaTestStore Instance { get; } = new();
 
     // Chroma indexes vectors with HNSW only
     public override string DefaultIndexKind => IndexKind.Hnsw;
 
     // Only when no external instance is configured, see ChromaTestEnvironment.
-    private readonly IContainer? _container = ChromaTestEnvironment.IsConnectionStringDefined
+    private readonly ChromaContainer? _container = ChromaTestEnvironment.IsConnectionStringDefined
         ? null
-        : new ContainerBuilder("chromadb/chroma:1.5.9")
-            .WithPortBinding(ChromaPort, assignRandomHostPort: true)
-            .WithWaitStrategy(Wait.ForUnixContainer()
-                .UntilHttpRequestIsSucceeded(request => request.ForPath("/api/v2/heartbeat").ForPort(ChromaPort)))
-            .Build();
+        : new ChromaBuilder("chromadb/chroma:1.5.9").Build();
 
     private ChromaClient? _client;
 
@@ -42,10 +35,10 @@ internal sealed class ChromaTestStore : TestStore
     public ChromaClient Client => this._client ?? throw new InvalidOperationException("Not initialized");
 
     /// <summary>
-    /// Whether the tests run against Chroma Cloud, the only Chroma with the Search API and the sparse vector indexes that hybrid search needs.
+    /// Whether the server takes the sparse vector indexes that hybrid search needs: distributed Chroma, the one Chroma Cloud runs on,
+    /// and the servers that declare them. The client tells it when the store starts.
     /// </summary>
-    public static bool IsChromaCloud => ChromaTestEnvironment.IsConnectionStringDefined
-        && ChromaConfigurationOptions.FromConnectionString(ChromaTestEnvironment.ConnectionString!).Uri.Host.EndsWith(".trychroma.com", StringComparison.OrdinalIgnoreCase);
+    public bool SupportsSparseVectorIndexes { get; private set; }
 
     public ChromaVectorStore GetVectorStore(ChromaVectorStoreOptions options)
         => new(this.Client, ownsClient: false, options); // The client is shared, it's not owned by the vector store.
@@ -60,8 +53,7 @@ internal sealed class ChromaTestStore : TestStore
         if (this._container is not null)
         {
             await this._container.StartAsync();
-            options = new ChromaConfigurationOptions(
-                new UriBuilder(Uri.UriSchemeHttp, this._container.Hostname, this._container.GetMappedPublicPort(ChromaPort)).ToString());
+            options = new ChromaConfigurationOptions(this._container.GetBaseAddress());
         }
         else
         {
@@ -69,6 +61,7 @@ internal sealed class ChromaTestStore : TestStore
         }
 
         this._client = new ChromaClient(options);
+        this.SupportsSparseVectorIndexes = await this._client.SupportsSparseVectorIndexesAsync();
 
         // It's a shared static instance, we don't want any of the tests to dispose the client.
         this.DefaultVectorStore = new ChromaVectorStore(this._client, ownsClient: false);
