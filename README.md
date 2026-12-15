@@ -49,6 +49,15 @@ requirements and complete examples. These explicitly experimental preview
 packages include .NET Standard 2.0 and .NET 10 assets; the component guide
 explains `CTDE0001` opt-in and other experimental diagnostics.
 
+## Framework support
+
+Packages no longer ship dedicated .NET 8 assets. Most remain compatible
+through their .NET Standard assets, subject to dependency requirements. We
+recommend .NET 10 or later because .NET 8 and .NET 9 reached end of support on
+November 10, 2026. Existing .NET Framework assets are retained where available.
+The SQLite vector provider targets only .NET 10. PgVector no longer ships a
+.NET Standard asset; it targets .NET 10 and .NET Framework 4.6.2.
+
 ## Running Live Tests
 
 The majority of tests in the test suite use [Testcontainers](https://testcontainers.com/) so that conformance tests are run against real servers running inside Docker containers. Docker must be running on your machine for this to work.
