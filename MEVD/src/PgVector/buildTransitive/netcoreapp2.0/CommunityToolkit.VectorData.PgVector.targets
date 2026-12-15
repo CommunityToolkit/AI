@@ -1,0 +1,6 @@
+<Project InitialTargets="NETStandardCompatError_CommunityToolkit_VectorData_PgVector_net10_0">
+  <Target Name="NETStandardCompatError_CommunityToolkit_VectorData_PgVector_net10_0"
+          Condition="'$(SuppressTfmSupportBuildWarnings)' == ''">
+    <Error Text="CommunityToolkit.VectorData.PgVector doesn't support $(TargetFramework). Consider updating your TargetFramework to net10.0 or later." />
+  </Target>
+</Project>
