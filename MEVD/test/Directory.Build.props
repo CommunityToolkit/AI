@@ -5,7 +5,7 @@
   <PropertyGroup>
     <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
     <!-- .NET Framework TFMs are only supported on Windows (no Mono on Linux CI) -->
-    <NetFrameworkTfm Condition="$([MSBuild]::IsOSPlatform('Windows'))">net472</NetFrameworkTfm>
+    <NetFrameworkMinimum Condition="!$([MSBuild]::IsOSPlatform('Windows'))"></NetFrameworkMinimum>
     <!-- required by xUnit v3 -->
     <OutputType>Exe</OutputType>
 

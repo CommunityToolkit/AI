@@ -4,7 +4,7 @@
     <Version>1.1.1</Version>
     <AssemblyName>CommunityToolkit.VectorData.AzureDocumentDB</AssemblyName>
     <RootNamespace>$(AssemblyName)</RootNamespace>
-    <TargetFrameworks>net10.0;netstandard2.1;net472</TargetFrameworks>
+    <TargetFrameworks>net10.0;netstandard2.1;$(NetFrameworkMinimum)</TargetFrameworks>
     <IsAotCompatible Condition="$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net10.0'))">true</IsAotCompatible>
 
     <Title>Azure DocumentDB (with MongoDB compatibility) provider for Microsoft.Extensions.VectorData</Title>

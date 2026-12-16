@@ -54,10 +54,9 @@ explains `CTDE0001` opt-in and other experimental diagnostics.
 Packages no longer ship dedicated .NET 8 assets. Most remain compatible
 through their .NET Standard assets, subject to dependency requirements. We
 recommend .NET 10 or later because .NET 8 and .NET 9 reached end of support on
-November 10, 2026. Dedicated .NET Framework assets target 4.7.1 where available,
-except AzureDocumentDB, which targets 4.7.2 because of its MongoDB driver dependency.
+November 10, 2026. Dedicated .NET Framework assets target 4.7.2 where available.
 The SQLite vector provider targets only .NET 10. PgVector does not ship a
-.NET Standard asset; it targets .NET 10 and .NET Framework 4.7.1.
+.NET Standard asset; it targets .NET 10 and .NET Framework 4.7.2.
 
 ## Running Live Tests
 
