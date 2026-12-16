@@ -4,7 +4,7 @@
     <Version>1.1.1-preview</Version>
     <AssemblyName>CommunityToolkit.VectorData.Milvus</AssemblyName>
     <RootNamespace>$(AssemblyName)</RootNamespace>
-    <TargetFrameworks>net10.0;netstandard2.0;net462</TargetFrameworks>
+    <TargetFrameworks>net10.0;netstandard2.0;$(NetFrameworkMinimum)</TargetFrameworks>
 
     <IsAotCompatible Condition="$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net10.0'))">true</IsAotCompatible>
 
@@ -19,7 +19,7 @@
     <PackageReference Include="Milvus.Client.V2" />
   </ItemGroup>
 
-  <ItemGroup Condition=" '$(TargetFramework)' == 'netstandard2.0' Or '$(TargetFramework)' == 'net462' ">
+  <ItemGroup Condition=" '$(TargetFramework)' == 'netstandard2.0' Or '$(TargetFramework)' == '$(NetFrameworkMinimum)' ">
     <PackageReference Include="System.Text.Json" />
   </ItemGroup>
 

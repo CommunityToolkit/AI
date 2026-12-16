@@ -8,6 +8,7 @@
     <Nullable>enable</Nullable>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
     <IsPackable>false</IsPackable>
+    <NetFrameworkMinimum>net471</NetFrameworkMinimum>
   </PropertyGroup>
 
   <PropertyGroup>
