@@ -1,0 +1,144 @@
+// Licensed to the .NET Foundation under one or more agreements.
+// The .NET Foundation licenses this file to you under the MIT license.
+
+using CommunityToolkit.DataRetrieval.UnitTests.Utils;
+
+namespace CommunityToolkit.DataRetrieval.UnitTests.Retrieval;
+
+public class RetrievalPipelineTests
+{
+    private static readonly Func<Doc, string> Text = d => d.Text;
+
+    [Fact]
+    public async Task WithoutProcessors_ReturnsTheSearchResultsInOrder()
+    {
+        var collection = new SearchMapCollection().Map("q", Doc.Of("a"), Doc.Of("b"), Doc.Of("c"));
+        using var pipeline = new RetrievalPipeline();
+
+        var results = await pipeline.ProcessAsync(collection, "q", topK: 3, contentSelector: Text);
+
+        Assert.Equal(["a", "b", "c"], results.Chunks.Select(c => c.Content));
+        Assert.Equal([1.0, 0.9, 0.8], results.Chunks.Select(c => Math.Round(c.Score, 2)));
+        Assert.Equal(3, Assert.Single(collection.Searches).Top);
+    }
+
+    [Fact]
+    public async Task CopiesTheRecordPropertiesIntoTheChunk()
+    {
+        var collection = new SearchMapCollection().Map("q", Doc.Of("a", kind: "code", source: "src/A.cs"));
+        using var pipeline = new RetrievalPipeline();
+
+        var results = await pipeline.ProcessAsync(collection, "q", contentSelector: Text);
+
+        var record = Assert.Single(results.Chunks).Record;
+        Assert.Equal("code", record["Kind"]);
+        Assert.Equal("src/A.cs", record["Source"]);
+    }
+
+    [Fact]
+    public async Task RunsTheProcessorsInOrderAndSearchesEveryVariant()
+    {
+        var collection = new SearchMapCollection()
+            .Map("q", Doc.Of("a"))
+            .Map("q1", Doc.Of("b"));
+        var calls = new List<string>();
+        using var pipeline = new RetrievalPipeline();
+        pipeline.QueryProcessors.Add(new AddVariant("q1", calls));
+        pipeline.QueryProcessors.Add(new RecordQuery("query 2", calls));
+        pipeline.ResultProcessors.Add(new RecordResults("result 1", calls));
+        pipeline.ResultProcessors.Add(new RecordResults("result 2", calls));
+
+        var results = await pipeline.ProcessAsync(collection, "q", contentSelector: Text);
+
+        Assert.Equal(["query 1", "query 2", "result 1", "result 2"], calls);
+        Assert.Equal(["q", "q1"], collection.Searches.Select(s => s.Value));
+        Assert.Equal(["a", "b"], results.Chunks.Select(c => c.Content).Order());
+    }
+
+    [Fact]
+    public async Task KeepsOneChunkPerContentAcrossVariants()
+    {
+        var collection = new SearchMapCollection()
+            .Map("q", Doc.Of("a"), Doc.Of("b"))
+            .Map("q1", Doc.Of("b"), Doc.Of("c"));
+        using var pipeline = new RetrievalPipeline();
+        pipeline.QueryProcessors.Add(new AddVariant("q1"));
+
+        var results = await pipeline.ProcessAsync(collection, "q", topK: 2, contentSelector: Text);
+
+        Assert.Equal(["b", "a", "c"], results.Chunks.Select(c => c.Content));
+    }
+
+    [Fact]
+    public async Task TreeTraversal_SearchesThreeTimesTopKAndReturnsAtMostTopK()
+    {
+        var collection = new SearchMapCollection().Map(
+            "q",
+            Doc.Of("leaf 1"), Doc.Of("summary", level: 1), Doc.Of("leaf 2"), Doc.Of("leaf 3"), Doc.Of("root", level: 2));
+        using var pipeline = new RetrievalPipeline();
+        pipeline.QueryProcessors.Add(new SetMetadata("search_paradigm", "TreeTraversal"));
+
+        var results = await pipeline.ProcessAsync(collection, "q", topK: 2, contentSelector: Text);
+
+        Assert.Equal(6, Assert.Single(collection.Searches).Top);
+        Assert.Equal(["leaf 1", "summary"], results.Chunks.Select(c => c.Content));
+    }
+
+    [Fact]
+    public async Task ValidatesTheArguments()
+    {
+        using var pipeline = new RetrievalPipeline();
+
+        await Assert.ThrowsAsync<ArgumentNullException>(() => pipeline.ProcessAsync<string, Doc>(null!, "q"));
+        await Assert.ThrowsAsync<ArgumentException>(() => pipeline.ProcessAsync(new SearchMapCollection(), string.Empty));
+    }
+
+    [Fact]
+    public async Task AsRetriever_RetrievesThroughThePipeline()
+    {
+        var collection = new SearchMapCollection().Map("q", Doc.Of("a"), Doc.Of("b"), Doc.Of("c"));
+        using var pipeline = new RetrievalPipeline();
+
+        IRetriever retriever = pipeline.AsRetriever(collection, Text);
+        var results = await retriever.RetrieveAsync("q", topK: 2);
+
+        Assert.Equal(["a", "b"], results.Chunks.Select(c => c.Content));
+    }
+
+    private sealed class AddVariant(string variant, List<string>? calls = null) : RetrievalQueryProcessor
+    {
+        public override Task<RetrievalQuery> ProcessAsync(RetrievalQuery query, CancellationToken cancellationToken = default)
+        {
+            calls?.Add("query 1");
+            query.Variants = [.. query.Variants, variant];
+            return Task.FromResult(query);
+        }
+    }
+
+    private sealed class SetMetadata(string key, object value) : RetrievalQueryProcessor
+    {
+        public override Task<RetrievalQuery> ProcessAsync(RetrievalQuery query, CancellationToken cancellationToken = default)
+        {
+            query.Metadata[key] = value;
+            return Task.FromResult(query);
+        }
+    }
+
+    private sealed class RecordQuery(string name, List<string> calls) : RetrievalQueryProcessor
+    {
+        public override Task<RetrievalQuery> ProcessAsync(RetrievalQuery query, CancellationToken cancellationToken = default)
+        {
+            calls.Add(name);
+            return Task.FromResult(query);
+        }
+    }
+
+    private sealed class RecordResults(string name, List<string> calls) : RetrievalResultProcessor
+    {
+        public override Task<RetrievalResults> ProcessAsync(RetrievalResults results, RetrievalQuery query, CancellationToken cancellationToken = default)
+        {
+            calls.Add(name);
+            return Task.FromResult(results);
+        }
+    }
+}
