@@ -107,18 +107,26 @@ internal sealed class TextPairTokenizer
         var encodedA = _tokenizer.EncodeToTokens(textA, out _);
         var encodedB = _tokenizer.EncodeToTokens(textB, out _);
 
-        // When the pair is too long, take tokens away from the end of the longer text, one at a
-        // time, like the "longest_first" truncation of Hugging Face: the separators stay, and a
-        // long query does not push the passage out.
+        // When the pair is too long, the end of the longer text goes first, as the "longest_first"
+        // truncation of Hugging Face tokenizers: the separators stay, and a long query does not push
+        // the passage out. When both texts are longer than half of the room, the text that was
+        // shorter keeps half of it, rounded down, and the other one the rest.
         int budget = Math.Max(0, _maxTokenLength - (_doubleSeparator ? 4 : 3));
         int lengthA = encodedA.Count;
         int lengthB = encodedB.Count;
-        while (lengthA + lengthB > budget)
+        if (lengthA + lengthB > budget)
         {
-            if (lengthA > lengthB)
-                lengthA--;
-            else
-                lengthB--;
+            bool aIsLonger = lengthA > lengthB;
+            int shorter = aIsLonger ? lengthB : lengthA;
+            int longer = shorter > budget ? shorter : Math.Max(shorter, budget - shorter);
+            if (shorter + longer > budget)
+            {
+                shorter = budget / 2;
+                longer = shorter + (budget % 2);
+            }
+
+            lengthA = Math.Min(lengthA, aIsLonger ? longer : shorter);
+            lengthB = Math.Min(lengthB, aIsLonger ? shorter : longer);
         }
 
         var combined = new List<int>(_maxTokenLength);
