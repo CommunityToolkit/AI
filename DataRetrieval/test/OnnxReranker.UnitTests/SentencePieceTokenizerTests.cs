@@ -1,0 +1,83 @@
+// Licensed to the .NET Foundation under one or more agreements.
+// The .NET Foundation licenses this file to you under the MIT license.
+
+using CommunityToolkit.DataRetrieval.OnnxReranker.Internal;
+
+namespace CommunityToolkit.DataRetrieval.OnnxReranker.UnitTests;
+
+public class SentencePieceTokenizerTests(TokenizerFiles files)
+{
+    // BAAI/bge-reranker-base, as its tokenizer.json numbers the vocabulary: <s> 0, </s> 2, ▁Hello 35378,
+    // ▁world 8999. Its sentencepiece.bpe.model numbers the same pieces one lower, as fairseq did.
+    [Fact]
+    public void GivesAnXlmRobertaModelTheIdsOfItsVocabulary()
+    {
+        var tokenizer = TokenizerFactory.LoadTokenizer(files.XlmRoberta);
+
+        Assert.Equal([35378, 8999], tokenizer.EncodeToIds("Hello world"));
+    }
+
+    [Fact]
+    public void EncodesAPairForAnXlmRobertaModel()
+    {
+        var batch = PairTokenizer(files.XlmRoberta).TokenizePairs(["Hello world"], ["Hello"]);
+
+        Assert.Equal(new long[] { 0, 35378, 8999, 2, 2, 35378, 2 }, batch.TokenIds[0]);
+    }
+
+    [Fact]
+    public void RefusesTheSentencePieceModelOfXlmRobertaWithoutTokenizerJson()
+    {
+        string folder = TokenizerFiles.CopyOf(files.XlmRoberta, "tokenizer_config.json", "sentencepiece.bpe.model");
+        try
+        {
+            Assert.Throws<NotSupportedException>(() => TokenizerFactory.LoadTokenizer(folder));
+
+            File.Delete(Path.Combine(folder, "tokenizer_config.json"));
+            Assert.Throws<NotSupportedException>(() => TokenizerFactory.LoadTokenizer(folder));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    // mixedbread-ai/mxbai-rerank-xsmall-v1: [CLS] 1, [SEP] 2, ▁Hello 5365, ▁world 447, both in tokenizer.json
+    // and in spm.model.
+    [Fact]
+    public void GivesADebertaModelTheIdsOfItsVocabulary()
+    {
+        var tokenizer = TokenizerFactory.LoadTokenizer(files.Deberta);
+
+        Assert.Equal([5365, 447], tokenizer.EncodeToIds("Hello world"));
+    }
+
+    [Fact]
+    public void ReadsASentencePieceModelWithoutItsBeginningOfSentenceToken()
+    {
+        // The pair tokenizer adds the special tokens itself.
+        string folder = TokenizerFiles.CopyOf(files.Deberta, "tokenizer_config.json", "spm.model");
+        try
+        {
+            Assert.Equal([5365, 447], TokenizerFactory.LoadTokenizer(folder).EncodeToIds("Hello world"));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void EncodesAPairForADebertaModel()
+    {
+        var batch = PairTokenizer(files.Deberta).TokenizePairs(["Hello world"], ["Hello"]);
+
+        Assert.Equal(new long[] { 1, 5365, 447, 2, 5365, 2 }, batch.TokenIds[0]);
+    }
+
+    private static TextPairTokenizer PairTokenizer(string folder)
+    {
+        var (bos, sep, doubleSeparator) = TokenizerFactory.DiscoverSpecialTokens(folder);
+        return new TextPairTokenizer(TokenizerFactory.LoadTokenizer(folder), 64, bos!.Value, sep!.Value, doubleSeparator);
+    }
+}
