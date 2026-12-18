@@ -1,6 +1,7 @@
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
+using System.Diagnostics;
 using CommunityToolkit.DataRetrieval.UnitTests.Utils;
 
 namespace CommunityToolkit.DataRetrieval.UnitTests.Retrieval;
@@ -117,6 +118,41 @@ public class RetrievalPipelineTests
     }
 
     [Fact]
+    public async Task TracesTheQueryTheTopAndTheCounts()
+    {
+        var collection = new SearchMapCollection()
+            .Map("q", Doc.Of("a"), Doc.Of("b"))
+            .Map("q1", Doc.Of("b"), Doc.Of("c"));
+        var options = new RetrievalPipelineOptions { ActivitySourceName = "test-" + Guid.NewGuid().ToString("N") };
+        using var pipeline = new RetrievalPipeline(options);
+        pipeline.QueryProcessors.Add(new AddVariant("q1"));
+        pipeline.ResultProcessors.Add(new KeepFirst(1));
+
+        var activity = await Traced(options.ActivitySourceName, () => pipeline.ProcessAsync(collection, "q", top: 2, contentSelector: Text));
+
+        Assert.Equal("RetrievalPipeline.Process", activity.OperationName);
+        Assert.Equal("q", activity.GetTagItem("rag.query"));
+        Assert.Equal(2, activity.GetTagItem("rag.top"));
+        Assert.Equal(2, activity.GetTagItem("rag.query.variants"));
+        Assert.Equal(3, activity.GetTagItem("rag.results.count"));
+        Assert.Equal(1, activity.GetTagItem("rag.results.final_count"));
+        Assert.Null(activity.GetTagItem("rag.search_paradigm"));
+    }
+
+    [Fact]
+    public async Task TracesTheTreeTraversal()
+    {
+        var collection = new SearchMapCollection().Map("q", Doc.Of("leaf"), Doc.Of("summary", level: 1));
+        var options = new RetrievalPipelineOptions { ActivitySourceName = "test-" + Guid.NewGuid().ToString("N") };
+        using var pipeline = new RetrievalPipeline(options);
+        pipeline.QueryProcessors.Add(new SetMetadata("search_paradigm", "TreeTraversal"));
+
+        var activity = await Traced(options.ActivitySourceName, () => pipeline.ProcessAsync(collection, "q", top: 2, contentSelector: Text));
+
+        Assert.Equal("TreeTraversal", activity.GetTagItem("rag.search_paradigm"));
+    }
+
+    [Fact]
     public async Task TreeTraversal_SearchesThreeTimesTopAndReturnsAtMostTop()
     {
         var collection = new SearchMapCollection().Map(
@@ -198,6 +234,32 @@ public class RetrievalPipelineTests
         public override Task<RetrievalResults> ProcessAsync(RetrievalResults results, RetrievalQuery query, CancellationToken cancellationToken = default)
         {
             calls.Add(name);
+            return Task.FromResult(results);
+        }
+    }
+
+    // The single activity that the pipeline traces with the given source while it runs.
+    private static async Task<Activity> Traced(string sourceName, Func<Task> run)
+    {
+        var stopped = new List<Activity>();
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == sourceName,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = stopped.Add,
+        };
+        ActivitySource.AddActivityListener(listener);
+
+        await run();
+
+        return Assert.Single(stopped);
+    }
+
+    private sealed class KeepFirst(int count) : RetrievalResultProcessor
+    {
+        public override Task<RetrievalResults> ProcessAsync(RetrievalResults results, RetrievalQuery query, CancellationToken cancellationToken = default)
+        {
+            results.Chunks = results.Chunks.Take(count).ToList();
             return Task.FromResult(results);
         }
     }
