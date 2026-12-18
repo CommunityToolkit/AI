@@ -49,6 +49,6 @@ public class CrossEncoderRerankerTests(RerankerModel model)
 
         Assert.Equal([0.9, 0.5, 0.7], chunks.Select(c => c.Score));
         Assert.All(reranked, c => Assert.InRange(c.RerankScore!.Value, 0, 1));
-        Assert.Equal(reranked.Select(c => c.RerankScore).OrderDescending(), reranked.Select(c => c.RerankScore));
+        Assert.Equal(reranked.Select(c => c.RerankScore).OrderByDescending(score => score), reranked.Select(c => c.RerankScore));
     }
 }

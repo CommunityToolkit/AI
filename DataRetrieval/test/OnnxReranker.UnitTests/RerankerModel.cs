@@ -1,6 +1,9 @@
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
+#if NETFRAMEWORK
+using System.Net.Http;
+#endif
 using System.Security.Cryptography;
 
 [assembly: AssemblyFixture(typeof(CommunityToolkit.DataRetrieval.OnnxReranker.UnitTests.RerankerModel))]
@@ -64,7 +67,8 @@ public sealed class RerankerModel : IAsyncLifetime
                 throw new InvalidOperationException($"{Repository}/{file} at {Revision} does not have the expected SHA-256.");
             }
 
-            File.Move(download, path, overwrite: true);
+            File.Delete(path);
+            File.Move(download, path);
         }
     }
 
@@ -73,6 +77,7 @@ public sealed class RerankerModel : IAsyncLifetime
     private static string Sha256Of(string path)
     {
         using var stream = File.OpenRead(path);
-        return Convert.ToHexStringLower(SHA256.HashData(stream));
+        using var sha256 = SHA256.Create();
+        return BitConverter.ToString(sha256.ComputeHash(stream)).Replace("-", string.Empty).ToLowerInvariant();
     }
 }

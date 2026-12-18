@@ -74,6 +74,7 @@ public sealed class TestVectorStoreCollection : VectorStoreCollection<string, Di
     public override Task DeleteAsync(string key, CancellationToken cancellationToken = default)
         => Task.CompletedTask;
 
+#if NET
     public override Task<string> UpsertAsync(Dictionary<string, object?> record, CancellationToken cancellationToken = default)
         => Task.FromResult("test-key");
 
@@ -81,6 +82,15 @@ public sealed class TestVectorStoreCollection : VectorStoreCollection<string, Di
         IEnumerable<Dictionary<string, object?>> records,
         CancellationToken cancellationToken = default)
         => Task.FromResult<IReadOnlyList<string>>(["test-key"]);
+#else
+    public override Task UpsertAsync(Dictionary<string, object?> record, CancellationToken cancellationToken = default)
+        => Task.CompletedTask;
+
+    public override Task UpsertAsync(
+        IEnumerable<Dictionary<string, object?>> records,
+        CancellationToken cancellationToken = default)
+        => Task.CompletedTask;
+#endif
 
     public override IAsyncEnumerable<Dictionary<string, object?>> GetAsync(
         Expression<Func<Dictionary<string, object?>, bool>> filter,

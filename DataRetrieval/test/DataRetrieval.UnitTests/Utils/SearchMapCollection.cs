@@ -73,11 +73,19 @@ public class SearchMapCollection : VectorStoreCollection<string, Doc>
     public override Task DeleteAsync(string key, CancellationToken cancellationToken = default)
         => Task.CompletedTask;
 
+#if NET
     public override Task<string> UpsertAsync(Doc record, CancellationToken cancellationToken = default)
         => Task.FromResult(record.Id);
 
     public override Task<IReadOnlyList<string>> UpsertAsync(IEnumerable<Doc> records, CancellationToken cancellationToken = default)
         => Task.FromResult<IReadOnlyList<string>>(records.Select(r => r.Id).ToList());
+#else
+    public override Task UpsertAsync(Doc record, CancellationToken cancellationToken = default)
+        => Task.CompletedTask;
+
+    public override Task UpsertAsync(IEnumerable<Doc> records, CancellationToken cancellationToken = default)
+        => Task.CompletedTask;
+#endif
 
     public override object? GetService(Type serviceType, object? serviceKey = null) => null;
 }

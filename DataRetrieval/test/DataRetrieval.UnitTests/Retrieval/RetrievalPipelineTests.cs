@@ -52,7 +52,7 @@ public class RetrievalPipelineTests
 
         Assert.Equal(["query 1", "query 2", "result 1", "result 2"], calls);
         Assert.Equal(["q", "q1"], collection.Searches.Select(s => s.Value));
-        Assert.Equal(["a", "b"], results.Chunks.Select(c => c.Content).Order());
+        Assert.Equal(["a", "b"], results.Chunks.Select(c => c.Content).OrderBy(c => c, StringComparer.Ordinal));
     }
 
     [Fact]

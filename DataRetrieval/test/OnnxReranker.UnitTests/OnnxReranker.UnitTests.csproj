@@ -3,9 +3,12 @@
     <IsTestProject>true</IsTestProject>
     <AssemblyName>CommunityToolkit.DataRetrieval.OnnxReranker.UnitTests</AssemblyName>
     <RootNamespace>$(AssemblyName)</RootNamespace>
+    <!-- On .NET Framework, the native runtime of Microsoft.ML.OnnxRuntime is copied for x64, not for AnyCPU. -->
+    <PlatformTarget Condition="$([MSBuild]::GetTargetFrameworkIdentifier('$(TargetFramework)')) == '.NETFramework'">x64</PlatformTarget>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/OnnxReranker/OnnxReranker.csproj" />
     <PackageReference Include="Microsoft.ML.OnnxRuntime" />
+    <Reference Include="System.Net.Http" Condition="'$(TargetFrameworkIdentifier)' == '.NETFramework'" />
   </ItemGroup>
 </Project>

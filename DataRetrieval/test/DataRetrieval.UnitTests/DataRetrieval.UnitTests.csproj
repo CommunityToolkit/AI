@@ -6,5 +6,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/DataRetrieval/DataRetrieval.csproj" />
+    <PackageReference Include="System.Linq.AsyncEnumerable" Condition="'$(TargetFrameworkIdentifier)' == '.NETFramework'" />
   </ItemGroup>
 </Project>
