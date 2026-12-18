@@ -25,6 +25,10 @@ internal sealed class OnnxModelSession : IDisposable
     private readonly InferenceSession _session;
     private readonly OnnxModelMetadata _metadata;
 
+    // One for all the runs, alive as long as the session. InferenceSession.Run passes only the native handle on, so a
+    // RunOptions that nothing else refers to can be finalized, and its native object freed, while the run is going.
+    private readonly RunOptions _runOptions;
+
     public OnnxModelMetadata Metadata => _metadata;
 
     public OnnxModelSession(string modelPath, int? gpuDeviceId, bool fallbackToCpu, string[]? preferredOutputNames)
@@ -34,6 +38,7 @@ internal sealed class OnnxModelSession : IDisposable
 
         _session = CreateSession(modelPath, gpuDeviceId, fallbackToCpu);
         _metadata = DiscoverMetadata(_session, preferredOutputNames);
+        _runOptions = new RunOptions();
     }
 
     /// <summary>
@@ -85,7 +90,7 @@ internal sealed class OnnxModelSession : IDisposable
 
         try
         {
-            using var results = _session.Run(new RunOptions(), inputs, [_metadata.OutputTensorName]);
+            using var results = _session.Run(_runOptions, inputs, [_metadata.OutputTensorName]);
             var output = results[0];
             var outputSpan = output.GetTensorDataAsSpan<float>();
 
@@ -114,7 +119,8 @@ internal sealed class OnnxModelSession : IDisposable
 
     private static InferenceSession CreateSession(string modelPath, int? gpuDeviceId, bool fallbackToCpu)
     {
-        var options = new SessionOptions();
+        // Disposed once the session is created, so alive until then for the same reason as _runOptions.
+        using var options = new SessionOptions();
 
         if (gpuDeviceId.HasValue)
         {
@@ -134,7 +140,7 @@ internal sealed class OnnxModelSession : IDisposable
         }
         catch (OnnxRuntimeException) when (fallbackToCpu)
         {
-            return new InferenceSession(modelPath, new SessionOptions());
+            return new InferenceSession(modelPath);
         }
     }
 
@@ -185,5 +191,9 @@ internal sealed class OnnxModelSession : IDisposable
         return null;
     }
 
-    public void Dispose() => _session.Dispose();
+    public void Dispose()
+    {
+        _session.Dispose();
+        _runOptions.Dispose();
+    }
 }

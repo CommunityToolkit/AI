@@ -66,6 +66,40 @@ public class CrossEncoderRerankerTests(RerankerModel model)
     }
 
     [Fact]
+    public async Task ScoresWhileTheGarbageCollectorRuns()
+    {
+        // Collections of the young generation while the model runs, to find what ONNX Runtime still uses during a run
+        // but nothing keeps alive; a passage of the most tokens the model reads, so that each run lasts long enough.
+        string passage = string.Join(" ", Enumerable.Repeat(Answer, 40));
+        using var reranker = CreateReranker();
+        double expected = (await reranker.RerankAsync(Query, [new RetrievalChunk(passage, 0.5)]))[0].RerankScore!.Value;
+
+        using var stop = new CancellationTokenSource();
+        var collector = new Thread(() =>
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                GC.Collect(0);
+                GC.WaitForPendingFinalizers();
+            }
+        })
+        { IsBackground = true };
+        collector.Start();
+        try
+        {
+            var scores = await Task.WhenAll(Enumerable.Range(0, 200).Select(async _ =>
+                (await reranker.RerankAsync(Query, [new RetrievalChunk(passage, 0.5)]))[0].RerankScore!.Value));
+
+            Assert.All(scores, score => Assert.Equal(expected, score));
+        }
+        finally
+        {
+            stop.Cancel();
+            collector.Join();
+        }
+    }
+
+    [Fact]
     public void RequiresABatchSizeOfAtLeastOne()
     {
         Assert.Throws<ArgumentException>(() => CreateReranker(batchSize: 0));
