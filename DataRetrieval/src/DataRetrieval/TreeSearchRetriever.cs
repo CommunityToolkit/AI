@@ -37,7 +37,7 @@ public class TreeSearchRetriever : RetrievalQueryProcessor
         Func<TRecord, int> levelSelector,
         Func<TRecord, string?> parentIdSelector,
         Func<TRecord, string?> idSelector,
-        int topK = 5,
+        int top = 5,
         CancellationToken cancellationToken = default)
         where TKey : notnull
         where TRecord : class
@@ -45,7 +45,7 @@ public class TreeSearchRetriever : RetrievalQueryProcessor
         var results = new List<RetrievalChunk>();
 
         var allResults = new List<(TRecord Record, double Score, int Level)>();
-        await foreach (var hit in collection.SearchAsync(query, top: topK * 3, cancellationToken: cancellationToken))
+        await foreach (var hit in collection.SearchAsync(query, top: top * 3, cancellationToken: cancellationToken))
         {
             if (hit.Record is not null)
             {
@@ -54,9 +54,9 @@ public class TreeSearchRetriever : RetrievalQueryProcessor
             }
         }
 
-        var roots = allResults.Where(r => r.Level == 2).OrderByDescending(r => r.Score).Take(topK);
-        var branches = allResults.Where(r => r.Level == 1).OrderByDescending(r => r.Score).Take(topK);
-        var leaves = allResults.Where(r => r.Level == 0).OrderByDescending(r => r.Score).Take(topK);
+        var roots = allResults.Where(r => r.Level == 2).OrderByDescending(r => r.Score).Take(top);
+        var branches = allResults.Where(r => r.Level == 1).OrderByDescending(r => r.Score).Take(top);
+        var leaves = allResults.Where(r => r.Level == 0).OrderByDescending(r => r.Score).Take(top);
 
         foreach (var item in roots.Concat(branches).Concat(leaves))
         {
@@ -67,6 +67,6 @@ public class TreeSearchRetriever : RetrievalQueryProcessor
             results.Add(chunk);
         }
 
-        return results.OrderByDescending(r => r.Score).Take(topK).ToList();
+        return results.OrderByDescending(r => r.Score).Take(top).ToList();
     }
 }

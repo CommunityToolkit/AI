@@ -20,7 +20,7 @@ public class PerSourceLimiterTests
         using var pipeline = new RetrievalPipeline();
         pipeline.ResultProcessors.Add(new PerSourceLimiter(c => c.Record["Source"] as string));
 
-        var results = await pipeline.ProcessAsync(collection, "q", topK: 5, contentSelector: d => d.Text);
+        var results = await pipeline.ProcessAsync(collection, "q", top: 5, contentSelector: d => d.Text);
 
         Assert.Equal(["guide 1", "guide 2", "order"], results.Chunks.Select(c => c.Content));
     }

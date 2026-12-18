@@ -20,11 +20,11 @@ public interface IRetriever
     /// Retrieves results for the specified query.
     /// </summary>
     /// <param name="query">The user query.</param>
-    /// <param name="topK">Maximum number of results to retrieve.</param>
+    /// <param name="top">Maximum number of results to retrieve.</param>
     /// <param name="cancellationToken">The token to monitor for cancellation requests.</param>
     /// <returns>The retrieval results.</returns>
     Task<RetrievalResults> RetrieveAsync(
         string query,
-        int topK = 5,
+        int top = 5,
         CancellationToken cancellationToken = default);
 }

@@ -58,7 +58,7 @@ public class RerankingProcessorTests
         using var pipeline = new RetrievalPipeline();
         pipeline.ResultProcessors.Add(new RerankingProcessor(new FakeReranker(RerankScores)) { MaxResults = 2 });
 
-        var results = await pipeline.ProcessAsync(collection, "q", topK: 4, contentSelector: d => d.Text);
+        var results = await pipeline.ProcessAsync(collection, "q", top: 4, contentSelector: d => d.Text);
 
         Assert.Equal(["b", "c"], results.Chunks.Select(c => c.Content));
     }

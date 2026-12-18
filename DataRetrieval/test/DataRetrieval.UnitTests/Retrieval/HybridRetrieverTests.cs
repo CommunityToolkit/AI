@@ -13,23 +13,23 @@ public class HybridRetrieverTests
         // Keywords: a, b. Vectors: c, a. Fused: a (1/61 + 1/62), c (1/61), b (1/62).
         var retriever = new HybridRetriever(new FixedRetriever("a", "b"), new FixedRetriever("c", "a"));
 
-        var results = await retriever.RetrieveAsync("q", topK: 3);
+        var results = await retriever.RetrieveAsync("q", top: 3);
 
         Assert.Equal(["a", "c", "b"], results.Chunks.Select(c => c.Content));
         Assert.Equal((1.0 / 61) + (1.0 / 62), results.Chunks[0].Score, 12);
     }
 
     [Fact]
-    public async Task AsksEachRetrieverForTheCandidatesAndReturnsTopK()
+    public async Task AsksEachRetrieverForTheCandidatesAndReturnsTop()
     {
         var keywords = new FixedRetriever("a", "b", "c", "d");
         var vectors = new FixedRetriever("d", "c", "b", "a");
         var retriever = new HybridRetriever(keywords, vectors) { CandidatesPerRetriever = 4 };
 
-        var results = await retriever.RetrieveAsync("q", topK: 2);
+        var results = await retriever.RetrieveAsync("q", top: 2);
 
-        Assert.Equal([4], keywords.RequestedTopK);
-        Assert.Equal([4], vectors.RequestedTopK);
+        Assert.Equal([4], keywords.RequestedTop);
+        Assert.Equal([4], vectors.RequestedTop);
         Assert.Equal(2, results.Chunks.Count);
     }
 
@@ -40,7 +40,7 @@ public class HybridRetrieverTests
         using var pipeline = new RetrievalPipeline();
 
         var retriever = new HybridRetriever(new FixedRetriever("a", "b"), pipeline.AsRetriever(collection, d => d.Text));
-        var results = await retriever.RetrieveAsync("q", topK: 3);
+        var results = await retriever.RetrieveAsync("q", top: 3);
 
         Assert.Equal(["a", "c", "b"], results.Chunks.Select(c => c.Content));
     }
@@ -52,7 +52,7 @@ public class HybridRetrieverTests
         // Fused: a (1/61 + 2/62), c (2/61), b (1/62).
         var retriever = new HybridRetriever(new FixedRetriever("a", "b"), new FixedRetriever("c", "a")) { Weights = [1, 2] };
 
-        var results = await retriever.RetrieveAsync("q", topK: 3);
+        var results = await retriever.RetrieveAsync("q", top: 3);
 
         Assert.Equal(["a", "c", "b"], results.Chunks.Select(c => c.Content));
         Assert.Equal((1.0 / 61) + (2.0 / 62), results.Chunks[0].Score, 12);
@@ -74,14 +74,14 @@ public class HybridRetrieverTests
 
     private sealed class FixedRetriever(params string[] contents) : IRetriever
     {
-        public List<int> RequestedTopK { get; } = [];
+        public List<int> RequestedTop { get; } = [];
 
-        public Task<RetrievalResults> RetrieveAsync(string query, int topK = 5, CancellationToken cancellationToken = default)
+        public Task<RetrievalResults> RetrieveAsync(string query, int top = 5, CancellationToken cancellationToken = default)
         {
-            RequestedTopK.Add(topK);
+            RequestedTop.Add(top);
             return Task.FromResult(new RetrievalResults
             {
-                Chunks = contents.Take(topK).Select((c, i) => new RetrievalChunk(c, 1.0 - (i * 0.1))).ToList(),
+                Chunks = contents.Take(top).Select((c, i) => new RetrievalChunk(c, 1.0 - (i * 0.1))).ToList(),
             });
         }
     }

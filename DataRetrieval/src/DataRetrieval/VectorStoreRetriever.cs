@@ -56,9 +56,9 @@ public sealed class VectorStoreRetriever<TKey, TRecord> : IRetriever
     /// <inheritdoc/>
     public Task<RetrievalResults> RetrieveAsync(
         string query,
-        int topK = 5,
+        int top = 5,
         CancellationToken cancellationToken = default)
     {
-        return _pipeline.ProcessAsync(_collection, query, topK, _contentSelector, _searchOptions, cancellationToken);
+        return _pipeline.ProcessAsync(_collection, query, top, _contentSelector, _searchOptions, cancellationToken);
     }
 }

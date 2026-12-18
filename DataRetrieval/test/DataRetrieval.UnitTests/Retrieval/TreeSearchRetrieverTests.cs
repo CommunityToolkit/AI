@@ -46,7 +46,7 @@ public class TreeSearchRetrieverTests
             levelSelector: r => (int)r["level"]!,
             parentIdSelector: r => r["parent_id"] as string,
             idSelector: r => r["id"] as string,
-            topK: 5);
+            top: 5);
 
         Assert.True(results.Count > 0);
         // Results should be ordered by score descending

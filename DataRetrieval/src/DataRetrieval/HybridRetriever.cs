@@ -18,7 +18,7 @@ namespace CommunityToolkit.DataRetrieval;
 /// {
 ///     CandidatesPerRetriever = 50,
 /// };
-/// var results = await retriever.RetrieveAsync("How do I reset my password?", topK: 20);
+/// var results = await retriever.RetrieveAsync("How do I reset my password?", top: 20);
 /// </code>
 /// </remarks>
 public sealed class HybridRetriever : IRetriever
@@ -83,9 +83,9 @@ public sealed class HybridRetriever : IRetriever
     /// score, the chunk keeps the record of the first retriever that returned it, and chunks with
     /// the same score keep the order in which they were first returned.
     /// </remarks>
-    public async Task<RetrievalResults> RetrieveAsync(string query, int topK = 5, CancellationToken cancellationToken = default)
+    public async Task<RetrievalResults> RetrieveAsync(string query, int top = 5, CancellationToken cancellationToken = default)
     {
-        int candidates = CandidatesPerRetriever ?? topK;
+        int candidates = CandidatesPerRetriever ?? top;
         var lists = await Task.WhenAll(_retrievers.Select(r => r.RetrieveAsync(query, candidates, cancellationToken))).ConfigureAwait(false);
 
         var fused = new Dictionary<string, (RetrievalChunk Chunk, double Score, int FirstSeen)>();
@@ -109,7 +109,7 @@ public sealed class HybridRetriever : IRetriever
             Chunks = fused.Values
                 .OrderByDescending(x => x.Score)
                 .ThenBy(x => x.FirstSeen)
-                .Take(topK)
+                .Take(top)
                 .Select(x =>
                 {
                     x.Chunk.Score = x.Score;

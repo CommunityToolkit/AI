@@ -30,7 +30,7 @@ pipeline.QueryProcessors.Add(new MultiQueryExpander(chatClient));
 pipeline.ResultProcessors.Add(new RerankingProcessor(reranker) { Mode = RerankingMode.Fuse });
 
 RetrievalResults results = await pipeline.ProcessAsync(
-    collection, "How do I reset my password?", topK: 20, contentSelector: record => record.Text);
+    collection, "How do I reset my password?", top: 20, contentSelector: record => record.Text);
 ```
 
 The [data retrieval guide](https://github.com/CommunityToolkit/AI/blob/main/DataRetrieval/README.md)

@@ -17,7 +17,7 @@ public class RetrievalSearchOptionsTests
         using var pipeline = new RetrievalPipeline();
 
         var results = await pipeline.ProcessAsync(
-            collection, "q", topK: 3, contentSelector: Text,
+            collection, "q", top: 3, contentSelector: Text,
             searchOptions: new RetrievalSearchOptions<Doc> { Filter = d => d.Kind == "code" });
 
         Assert.Equal(["Order.cs"], results.Chunks.Select(c => c.Content));

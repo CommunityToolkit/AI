@@ -67,7 +67,7 @@ public sealed class RetrievalPipeline : IDisposable
     /// <typeparam name="TRecord">The vector store record type.</typeparam>
     /// <param name="collection">The vector store collection to search.</param>
     /// <param name="query">The user query.</param>
-    /// <param name="topK">Maximum results to retrieve per search variant.</param>
+    /// <param name="top">Maximum results to retrieve per search variant.</param>
     /// <param name="contentSelector">Extracts text content from a record for result processing.</param>
     /// <param name="searchOptions">The filter and the kind of search of the search stage.</param>
     /// <param name="cancellationToken">The token to monitor for cancellation requests.</param>
@@ -79,7 +79,7 @@ public sealed class RetrievalPipeline : IDisposable
     public async Task<RetrievalResults> ProcessAsync<TKey, TRecord>(
         VectorStoreCollection<TKey, TRecord> collection,
         string query,
-        int topK = 5,
+        int top = 5,
         Func<TRecord, string>? contentSelector = null,
         RetrievalSearchOptions<TRecord>? searchOptions = null,
         CancellationToken cancellationToken = default)
@@ -92,7 +92,7 @@ public sealed class RetrievalPipeline : IDisposable
         using (Activity? rootActivity = _activitySource.StartActivity("RetrievalPipeline.Process"))
         {
             rootActivity?.SetTag("rag.query", query)
-                         .SetTag("rag.topK", topK);
+                         .SetTag("rag.top", top);
 
             // Phase 1: Pre-query processing
             var retrievalQuery = new RetrievalQuery(query);
@@ -109,7 +109,7 @@ public sealed class RetrievalPipeline : IDisposable
             var chunksPerVariant = new List<List<RetrievalChunk>>();
             bool isTreeTraversal = retrievalQuery.Metadata.TryGetValue("search_paradigm", out var paradigm)
                 && "TreeTraversal".Equals(paradigm?.ToString(), StringComparison.OrdinalIgnoreCase);
-            int searchTopK = isTreeTraversal ? topK * 3 : topK;
+            int searchTop = isTreeTraversal ? top * 3 : top;
 
             foreach (string variant in retrievalQuery.Variants)
             {
@@ -118,11 +118,11 @@ public sealed class RetrievalPipeline : IDisposable
                     ? hybrid.HybridSearchAsync(
                         variant,
                         searchOptions.KeywordSelector?.Invoke(variant) ?? Keywords(variant),
-                        searchTopK,
+                        searchTop,
                         new HybridSearchOptions<TRecord> { Filter = searchOptions.Filter },
                         cancellationToken)
                     : collection.SearchAsync(
-                        variant, searchTopK, new VectorSearchOptions<TRecord> { Filter = searchOptions?.Filter }, cancellationToken);
+                        variant, searchTop, new VectorSearchOptions<TRecord> { Filter = searchOptions?.Filter }, cancellationToken);
                 var variantChunks = new List<RetrievalChunk>();
                 chunksPerVariant.Add(variantChunks);
 
@@ -156,7 +156,7 @@ public sealed class RetrievalPipeline : IDisposable
             if (isTreeTraversal)
             {
                 int resultsPerLevel = retrievalQuery.Metadata.TryGetValue("results_per_level", out var rpl) && rpl is int r ? r : 3;
-                allChunks = ApplyTreeTraversal(allChunks, resultsPerLevel, topK);
+                allChunks = ApplyTreeTraversal(allChunks, resultsPerLevel, top);
                 rootActivity?.SetTag("rag.search_paradigm", "TreeTraversal");
             }
 
@@ -242,7 +242,7 @@ public sealed class RetrievalPipeline : IDisposable
     /// (set by TreeIndexProcessor during ingestion). Chunks without level metadata are treated as leaves.
     /// </remarks>
     private static List<RetrievalChunk> ApplyTreeTraversal(
-        List<RetrievalChunk> chunks, int resultsPerLevel, int topK)
+        List<RetrievalChunk> chunks, int resultsPerLevel, int top)
     {
         static int GetLevel(RetrievalChunk chunk)
         {
@@ -267,7 +267,7 @@ public sealed class RetrievalPipeline : IDisposable
         // Leaves (level 0) — primary results
         if (byLevel.TryGetValue(0, out var leaves))
         {
-            result.AddRange(leaves.Take(topK));
+            result.AddRange(leaves.Take(top));
         }
 
         // Branch summaries (level 1) — document-level context
@@ -283,6 +283,6 @@ public sealed class RetrievalPipeline : IDisposable
         }
 
         // Score: keep original scores but ensure leaves rank first
-        return result.OrderByDescending(c => c.Score).Take(topK).ToList();
+        return result.OrderByDescending(c => c.Score).Take(top).ToList();
     }
 }

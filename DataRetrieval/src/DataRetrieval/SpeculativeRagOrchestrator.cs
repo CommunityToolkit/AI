@@ -56,13 +56,13 @@ public class SpeculativeRagOrchestrator
         VectorStoreCollection<TKey, TRecord> collection,
         string query,
         Func<TRecord, string> contentSelector,
-        int topK = 5,
+        int top = 5,
         CancellationToken cancellationToken = default)
         where TKey : notnull
         where TRecord : class
     {
         var retrievedChunks = new List<string>();
-        await foreach (var hit in collection.SearchAsync(query, top: topK, cancellationToken: cancellationToken))
+        await foreach (var hit in collection.SearchAsync(query, top: top, cancellationToken: cancellationToken))
         {
             if (hit.Record is not null)
                 retrievedChunks.Add(contentSelector(hit.Record));

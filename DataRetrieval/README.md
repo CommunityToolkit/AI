@@ -57,7 +57,7 @@ pipeline.ResultProcessors.Add(new RerankingProcessor(reranker) { Mode = Rerankin
 RetrievalResults results = await pipeline.ProcessAsync(
     collection,
     "How do I reset my password?",
-    topK: 20,
+    top: 20,
     contentSelector: record => record.Text,
     searchOptions: new RetrievalSearchOptions<Passage> { UseHybridSearch = true, Filter = record => record.Kind == "doc" });
 ```
@@ -133,7 +133,7 @@ IRetriever retriever = new HybridRetriever(keywordRetriever, pipeline.AsRetrieve
     CandidatesPerRetriever = 50,
 };
 
-RetrievalResults results = await retriever.RetrieveAsync("How do I reset my password?", topK: 20);
+RetrievalResults results = await retriever.RetrieveAsync("How do I reset my password?", top: 20);
 results = await new RerankingProcessor(reranker) { Mode = RerankingMode.Fuse }
     .ProcessAsync(results, new RetrievalQuery("How do I reset my password?"));
 ```

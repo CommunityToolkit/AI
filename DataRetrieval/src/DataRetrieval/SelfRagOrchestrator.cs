@@ -45,7 +45,7 @@ public class SelfRagOrchestrator
         VectorStoreCollection<TKey, TRecord> collection,
         string query,
         Func<TRecord, string> contentSelector,
-        int topK = 3,
+        int top = 3,
         CancellationToken cancellationToken = default)
         where TKey : notnull
         where TRecord : class
@@ -57,7 +57,7 @@ public class SelfRagOrchestrator
 
         if (needsRetrieval)
         {
-            retrievedChunks = await RetrieveChunksAsync(collection, query, contentSelector, topK, cancellationToken);
+            retrievedChunks = await RetrieveChunksAsync(collection, query, contentSelector, top, cancellationToken);
         }
 
         var answer = await GenerateAnswerAsync(query, retrievedChunks, cancellationToken);
@@ -74,7 +74,7 @@ public class SelfRagOrchestrator
             _logger?.LogInformation("Self-RAG score {Score} below threshold {Threshold} — retrying with forced retrieval",
                 avgScore, AcceptanceThreshold);
 
-            retrievedChunks = await RetrieveChunksAsync(collection, query, contentSelector, topK, cancellationToken);
+            retrievedChunks = await RetrieveChunksAsync(collection, query, contentSelector, top, cancellationToken);
             answer = await GenerateAnswerAsync(query, retrievedChunks, cancellationToken);
             (relevance, faithfulness, critique) = await SelfCritiqueAsync(
                 query, answer, retrievedChunks, cancellationToken);
@@ -122,12 +122,12 @@ public class SelfRagOrchestrator
     private static async Task<List<string>> RetrieveChunksAsync<TKey, TRecord>(
         VectorStoreCollection<TKey, TRecord> collection,
         string query, Func<TRecord, string> contentSelector,
-        int topK, CancellationToken ct)
+        int top, CancellationToken ct)
         where TKey : notnull
         where TRecord : class
     {
         var results = new List<string>();
-        await foreach (var hit in collection.SearchAsync(query, top: topK, cancellationToken: ct))
+        await foreach (var hit in collection.SearchAsync(query, top: top, cancellationToken: ct))
         {
             if (hit.Record is not null)
                 results.Add(contentSelector(hit.Record));

@@ -15,7 +15,7 @@ public class RetrievalPipelineTests
         var collection = new SearchMapCollection().Map("q", Doc.Of("a"), Doc.Of("b"), Doc.Of("c"));
         using var pipeline = new RetrievalPipeline();
 
-        var results = await pipeline.ProcessAsync(collection, "q", topK: 3, contentSelector: Text);
+        var results = await pipeline.ProcessAsync(collection, "q", top: 3, contentSelector: Text);
 
         Assert.Equal(["a", "b", "c"], results.Chunks.Select(c => c.Content));
         Assert.Equal([1.0, 0.9, 0.8], results.Chunks.Select(c => Math.Round(c.Score, 2)));
@@ -64,7 +64,7 @@ public class RetrievalPipelineTests
         using var pipeline = new RetrievalPipeline();
         pipeline.QueryProcessors.Add(new AddVariant("q1"));
 
-        var results = await pipeline.ProcessAsync(collection, "q", topK: 2, contentSelector: Text);
+        var results = await pipeline.ProcessAsync(collection, "q", top: 2, contentSelector: Text);
 
         Assert.Equal(["b", "a", "c"], results.Chunks.Select(c => c.Content));
     }
@@ -80,7 +80,7 @@ public class RetrievalPipelineTests
         using var pipeline = new RetrievalPipeline();
         pipeline.QueryProcessors.Add(new AddVariant("q1"));
 
-        var results = await pipeline.ProcessAsync(collection, "q", topK: 2, contentSelector: Text);
+        var results = await pipeline.ProcessAsync(collection, "q", top: 2, contentSelector: Text);
 
         Assert.Equal(["a", "c", "b"], results.Chunks.Select(c => c.Content));
         Assert.Equal((1.0 / 61) + (1.0 / 62), results.Chunks[0].Score, 12);
@@ -89,7 +89,7 @@ public class RetrievalPipelineTests
     }
 
     [Fact]
-    public async Task TreeTraversal_SearchesThreeTimesTopKAndReturnsAtMostTopK()
+    public async Task TreeTraversal_SearchesThreeTimesTopAndReturnsAtMostTop()
     {
         var collection = new SearchMapCollection().Map(
             "q",
@@ -97,7 +97,7 @@ public class RetrievalPipelineTests
         using var pipeline = new RetrievalPipeline();
         pipeline.QueryProcessors.Add(new SetMetadata("search_paradigm", "TreeTraversal"));
 
-        var results = await pipeline.ProcessAsync(collection, "q", topK: 2, contentSelector: Text);
+        var results = await pipeline.ProcessAsync(collection, "q", top: 2, contentSelector: Text);
 
         Assert.Equal(6, Assert.Single(collection.Searches).Top);
         Assert.Equal(["leaf 1", "summary"], results.Chunks.Select(c => c.Content));
@@ -119,7 +119,7 @@ public class RetrievalPipelineTests
         using var pipeline = new RetrievalPipeline();
 
         IRetriever retriever = pipeline.AsRetriever(collection, Text);
-        var results = await retriever.RetrieveAsync("q", topK: 2);
+        var results = await retriever.RetrieveAsync("q", top: 2);
 
         Assert.Equal(["a", "b"], results.Chunks.Select(c => c.Content));
     }
