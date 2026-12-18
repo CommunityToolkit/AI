@@ -21,6 +21,9 @@ internal static class SearchParadigms
     /// <summary>The collapsed-tree search of RAPTOR: the nodes of all the levels of a tree index together.</summary>
     internal const string CollapsedTree = "CollapsedTree";
 
-    /// <summary>The search of a named entity.</summary>
+    /// <summary>The search of the records about a named entity, filtered by <see cref="RetrievalSearchOptions{TRecord}.EntityFilter"/>.</summary>
     internal const string EntityFiltered = "EntityFiltered";
+
+    /// <summary>The key of the name of the entity of <see cref="EntityFiltered"/>.</summary>
+    internal const string EntityKey = "entity";
 }

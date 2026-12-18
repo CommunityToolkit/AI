@@ -20,13 +20,40 @@ public class AdaptiveRouterTests
     public async Task ProcessAsync_ValidParadigm_SetsMetadata(string paradigm, string searchParadigm)
     {
         using var client = TestChatClient.WithJsonResponse(
-            $$"""{"paradigm": "{{paradigm}}", "reasoning": "test reasoning"}""");
+            $$"""{"paradigm": "{{paradigm}}", "entity": "Contoso", "reasoning": "test reasoning"}""");
         var router = new AdaptiveRouter(client);
         var query = new RetrievalQuery("test query");
 
         var output = await router.ProcessAsync(query);
 
         Assert.Equal(searchParadigm, output.Metadata["search_paradigm"]);
+        Assert.Equal(paradigm == "entity", output.Metadata.ContainsKey("entity"));
+    }
+
+    [Fact]
+    public async Task ProcessAsync_EntityParadigm_StoresTheNameOfTheEntity()
+    {
+        using var client = TestChatClient.WithJsonResponse("""{"paradigm": "entity", "entity": " Contoso ", "reasoning": "a company"}""");
+        var router = new AdaptiveRouter(client);
+
+        var output = await router.ProcessAsync(new RetrievalQuery("Which projects does Contoso run?"));
+
+        Assert.Equal("EntityFiltered", output.Metadata["search_paradigm"]);
+        Assert.Equal("Contoso", output.Metadata["entity"]);
+    }
+
+    [Theory]
+    [InlineData("""{"paradigm": "entity", "reasoning": "a company"}""")]
+    [InlineData("""{"paradigm": "entity", "entity": " ", "reasoning": "a company"}""")]
+    public async Task ProcessAsync_EntityParadigmWithoutAName_DefaultsToVector(string answer)
+    {
+        using var client = TestChatClient.WithJsonResponse(answer);
+        var router = new AdaptiveRouter(client);
+
+        var output = await router.ProcessAsync(new RetrievalQuery("Which projects does Contoso run?"));
+
+        Assert.Equal("Vector", output.Metadata["search_paradigm"]);
+        Assert.False(output.Metadata.ContainsKey("entity"));
     }
 
     [Fact]
