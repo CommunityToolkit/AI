@@ -67,15 +67,19 @@ RetrievalResults results = await pipeline.ProcessAsync(
 - `Filter` is applied by the collection. Two calls with different filters, for example source files
   first and then everything, keep one kind of record from pushing another out of the results.
 - With `UseHybridSearch`, a collection that implements `IKeywordHybridSearchable<TRecord>` is searched
-  with keywords and vectors; other collections are searched by vector.
+  with keywords and vectors; other collections are searched by vector. The keywords are the words of
+  the query variant, or what `KeywordSelector` returns: collections use them in different ways, and
+  the PostgreSQL provider matches a record only when it has all of them.
 - `pipeline.AsRetriever(collection, contentSelector, searchOptions)` gives an `IRetriever` for
   dependency injection.
 
 ## Re-rank
 
 `RetrievalChunk.Score` is the score of the search and `RetrievalChunk.RerankScore` the score of the
-re-ranker, so a pipeline can use both. `RerankingProcessor` re-ranks the first `MaxCandidates`
-results (20) with any `IReranker` and keeps `MaxResults` (5):
+re-ranker, as `@search.score` and `@search.rerankerScore` in Azure AI Search, so a pipeline can use
+both. After re-ranking, a filter or a sort on `Score` still uses the score of the search.
+`RerankingProcessor` re-ranks the first `MaxCandidates` results (20) with any `IReranker` and keeps
+`MaxResults` (5):
 
 - `RerankingMode.Replace` orders them by the score of the re-ranker;
 - `RerankingMode.Fuse` orders them by reciprocal rank fusion of the order of the search and the order
@@ -107,7 +111,8 @@ using var reranker = new CrossEncoderReranker(new CrossEncoderRerankerOptions
 - A pair longer than `MaxTokenLength` (512) loses tokens from its longer text first; the separators
   stay.
 - `BatchSize` is 1: with a quantized model, the padding of a batch changes the scores of the shorter
-  pairs. A larger batch can be faster with a full-precision model on a GPU.
+  pairs. A larger batch can be faster with a full-precision model on a GPU; the passages are then
+  batched by length, as in sentence-transformers.
 - Check the license of the model and of its training data: some cross-encoders are trained on
   MS MARCO, whose terms allow non-commercial research only. The tests use
   [christianengel/rerank-mini-32m](https://huggingface.co/christianengel/rerank-mini-32m)
@@ -115,7 +120,10 @@ using var reranker = new CrossEncoderReranker(new CrossEncoderRerankerOptions
 
 ## Fuse several searches
 
-`HybridRetriever` runs several retrievers and merges their results by reciprocal rank fusion. It
+`HybridRetriever` runs several retrievers and merges their results by reciprocal rank fusion: each
+retriever adds `weight / (k + rank)` to a chunk, with `k` = 60 as in the original paper, the rank
+starting at 1, and `Weights` (1 by default). The fused score goes in `Score`; it is at most about
+1/61 per retriever, so a threshold meant for a similarity does not apply to it. `HybridRetriever`
 fuses searches that one collection cannot run together, for example a keyword search over a local
 full-text index, written as an `IRetriever`, with the vector search of a collection:
 

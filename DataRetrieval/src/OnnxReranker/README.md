@@ -33,7 +33,8 @@ IReadOnlyList<RetrievalChunk> reranked = await reranker.RerankAsync("How do I re
   BERT (WordPiece), SentencePiece, byte-level BPE and `tokenizer.json` files are read.
 - A pair longer than `MaxTokenLength` (512) loses tokens from its longer text first; the separators stay.
 - `BatchSize` is 1: with a quantized model, the padding of a batch changes the scores of the shorter
-  pairs. A larger batch can be faster with a full-precision model on a GPU.
+  pairs. A larger batch can be faster with a full-precision model on a GPU; the passages are then
+  batched by length, as in sentence-transformers.
 - Check the license of the model and of its training data: some cross-encoders are trained on
   MS MARCO, whose terms allow non-commercial research only.
 
