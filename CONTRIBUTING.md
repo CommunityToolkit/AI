@@ -27,6 +27,21 @@ The AI Community Toolkit also has a list of issues that are labeled as [help wan
 
 Anyone can create a Pull Request by forking the AI Community Toolkit Repository. Here is how you can [Create a Pull Request from fork](https://help.github.com/en/github/collaborating-with-issues-and-pull-requests/creating-a-pull-request-from-a-fork). Once you fork the AI Community Toolkit repo, it is essential to create all changes in the feature branch of your forked repository. If you have the changes in the forked feature branch, you can then create a Pull Request in the main AI Community Toolkit.
 
+## DocumentExtraction
+
+Build and test from the repository root with the SDK from `global.json`:
+
+```shell
+dotnet restore DocumentExtraction/DocumentExtraction.slnf
+dotnet build DocumentExtraction/DocumentExtraction.slnf -c Release --no-restore
+dotnet test DocumentExtraction/DocumentExtraction.slnf -c Release --no-build --no-restore
+```
+
+Releases are triggered by tags: `document-extraction/<Provider>/v<version>` for one provider or
+`document-extraction/v<version>` for all of them. The tag version must match the project
+`<Version>`. The workflow builds, tests and packs, then publishes to NuGet.org after approval of the
+`nuget-release-gate` environment.
+
 ## 💙 Thank You
 
 **Thank you so much for contributing to this amazing project. We hope you will continue to add value and find yourself as a highly reliable source to the AI Community Toolkit.**
