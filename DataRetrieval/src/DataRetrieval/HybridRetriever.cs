@@ -46,8 +46,29 @@ public sealed class HybridRetriever : IRetriever
     /// </summary>
     public int? CandidatesPerRetriever { get; init; }
 
-    /// <summary>Gets the constant k of the reciprocal rank fusion, in 1 / (k + rank). Default: 60.</summary>
+    /// <summary>Gets the constant k of the reciprocal rank fusion, in weight / (k + rank). Default: 60.</summary>
     public int FusionK { get; init; } = 60;
+
+    /// <summary>
+    /// Gets the weight of each retriever in the fusion, in the order of the retrievers, or
+    /// <see langword="null"/> to give every retriever a weight of 1. Default: <see langword="null"/>.
+    /// </summary>
+    /// <exception cref="ArgumentException">The number of weights is not the number of retrievers, or a weight is negative.</exception>
+    public IReadOnlyList<double>? Weights
+    {
+        get => _weights;
+        init
+        {
+            if (value is not null && (value.Count != _retrievers.Count || value.Any(w => w < 0)))
+            {
+                Throw.ArgumentException(nameof(Weights), "There must be one non-negative weight for each retriever.");
+            }
+
+            _weights = value;
+        }
+    }
+
+    private readonly IReadOnlyList<double>? _weights;
 
     /// <summary>
     /// Gets the function that tells when two chunks from different retrievers are the same.
@@ -57,9 +78,10 @@ public sealed class HybridRetriever : IRetriever
 
     /// <inheritdoc/>
     /// <remarks>
-    /// The retrievers run in parallel. <see cref="RetrievalChunk.Score"/> of each fused chunk is set
-    /// to its reciprocal rank fusion score, and the chunk keeps the record of the first retriever
-    /// that returned it.
+    /// The retrievers run in parallel. The rank of a chunk in the results of a retriever starts at 1.
+    /// <see cref="RetrievalChunk.Score"/> of each fused chunk is set to its reciprocal rank fusion
+    /// score, the chunk keeps the record of the first retriever that returned it, and chunks with
+    /// the same score keep the order in which they were first returned.
     /// </remarks>
     public async Task<RetrievalResults> RetrieveAsync(string query, int topK = 5, CancellationToken cancellationToken = default)
     {
@@ -67,13 +89,15 @@ public sealed class HybridRetriever : IRetriever
         var lists = await Task.WhenAll(_retrievers.Select(r => r.RetrieveAsync(query, candidates, cancellationToken))).ConfigureAwait(false);
 
         var fused = new Dictionary<string, (RetrievalChunk Chunk, double Score, int FirstSeen)>();
-        foreach (var list in lists)
+        for (int l = 0; l < lists.Length; l++)
         {
+            var list = lists[l];
+            double weight = _weights?[l] ?? 1.0;
             for (int i = 0; i < list.Chunks.Count; i++)
             {
                 var chunk = list.Chunks[i];
                 string key = KeySelector(chunk);
-                double score = 1.0 / (FusionK + i + 1);
+                double score = weight / (FusionK + i + 1);
                 fused[key] = fused.TryGetValue(key, out var seen)
                     ? (seen.Chunk, seen.Score + score, seen.FirstSeen)
                     : (chunk, score, fused.Count);

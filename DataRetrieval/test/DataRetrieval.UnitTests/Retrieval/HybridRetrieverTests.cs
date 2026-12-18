@@ -46,6 +46,27 @@ public class HybridRetrieverTests
     }
 
     [Fact]
+    public async Task WeighsEachRetriever()
+    {
+        // Keywords: a, b with weight 1. Vectors: c, a with weight 2.
+        // Fused: a (1/61 + 2/62), c (2/61), b (1/62).
+        var retriever = new HybridRetriever(new FixedRetriever("a", "b"), new FixedRetriever("c", "a")) { Weights = [1, 2] };
+
+        var results = await retriever.RetrieveAsync("q", topK: 3);
+
+        Assert.Equal(["a", "c", "b"], results.Chunks.Select(c => c.Content));
+        Assert.Equal((1.0 / 61) + (2.0 / 62), results.Chunks[0].Score, 12);
+        Assert.Equal(2.0 / 61, results.Chunks[1].Score, 12);
+    }
+
+    [Fact]
+    public void RequiresOneNonNegativeWeightPerRetriever()
+    {
+        Assert.Throws<ArgumentException>(() => new HybridRetriever(new FixedRetriever("a")) { Weights = [1, 1] });
+        Assert.Throws<ArgumentException>(() => new HybridRetriever(new FixedRetriever("a")) { Weights = [-1] });
+    }
+
+    [Fact]
     public void RequiresAtLeastOneRetriever()
     {
         Assert.Throws<ArgumentException>(() => new HybridRetriever());
