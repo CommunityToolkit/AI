@@ -104,7 +104,7 @@ public sealed class RetrievalPipeline : IDisposable
             rootActivity?.SetTag("rag.query.variants", retrievalQuery.Variants.Count);
 
             // Phase 2: Vector search (paradigm-aware)
-            var allChunks = new List<RetrievalChunk>();
+            var chunksPerVariant = new List<List<RetrievalChunk>>();
             bool isTreeTraversal = retrievalQuery.Metadata.TryGetValue("search_paradigm", out var paradigm)
                 && "TreeTraversal".Equals(paradigm?.ToString(), StringComparison.OrdinalIgnoreCase);
             int searchTopK = isTreeTraversal ? topK * 3 : topK;
@@ -113,6 +113,8 @@ public sealed class RetrievalPipeline : IDisposable
             {
                 _logger?.SearchingVariant(variant.Length > 80 ? variant[..80] : variant);
                 var searchResults = collection.SearchAsync(variant, top: searchTopK, cancellationToken: cancellationToken);
+                var variantChunks = new List<RetrievalChunk>();
+                chunksPerVariant.Add(variantChunks);
 
                 await foreach (var result in searchResults.ConfigureAwait(false))
                 {
@@ -131,15 +133,14 @@ public sealed class RetrievalPipeline : IDisposable
                         }
                     }
 
-                    allChunks.Add(chunk);
+                    variantChunks.Add(chunk);
                 }
             }
 
             // Deduplicate by content if multiple variants returned overlapping results
-            if (retrievalQuery.Variants.Count > 1)
-            {
-                allChunks = DeduplicateWithRrf(allChunks);
-            }
+            List<RetrievalChunk> allChunks = retrievalQuery.Variants.Count > 1
+                ? DeduplicateWithRrf(chunksPerVariant)
+                : chunksPerVariant.SelectMany(variantChunks => variantChunks).ToList();
 
             // Tree traversal: group by level and apply top-down selection
             if (isTreeTraversal)
@@ -167,20 +168,20 @@ public sealed class RetrievalPipeline : IDisposable
     /// <summary>
     /// Deduplicates chunks using Reciprocal Rank Fusion across multiple query variants.
     /// </summary>
-    private static List<RetrievalChunk> DeduplicateWithRrf(List<RetrievalChunk> chunks)
+    /// <remarks>
+    /// The rank of a chunk is its position in the results of its own variant, starting at 1.
+    /// </remarks>
+    private static List<RetrievalChunk> DeduplicateWithRrf(List<List<RetrievalChunk>> chunksPerVariant)
     {
         const int RrfK = 60;
 
-        var grouped = chunks
-            .GroupBy(c => c.Content)
+        var grouped = chunksPerVariant
+            .SelectMany(variantChunks => variantChunks.Select((chunk, index) => (Chunk: chunk, Rank: index + 1)))
+            .GroupBy(c => c.Chunk.Content)
             .Select(g => new
             {
-                Chunk = g.First(),
-                RrfScore = g.Sum(c =>
-                {
-                    int rank = chunks.IndexOf(c) + 1;
-                    return 1.0 / (RrfK + rank);
-                })
+                Chunk = g.First().Chunk,
+                RrfScore = g.Sum(c => 1.0 / (RrfK + c.Rank))
             })
             .OrderByDescending(x => x.RrfScore)
             .ToList();

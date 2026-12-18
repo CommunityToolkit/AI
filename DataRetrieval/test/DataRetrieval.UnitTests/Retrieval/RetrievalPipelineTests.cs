@@ -70,6 +70,25 @@ public class RetrievalPipelineTests
     }
 
     [Fact]
+    public async Task FusesTheVariantsByTheRankInEachVariant()
+    {
+        // "c" is the first result of the second variant, "b" the second result of the first one:
+        // with reciprocal rank fusion "c" comes before "b".
+        var collection = new SearchMapCollection()
+            .Map("q", Doc.Of("a"), Doc.Of("b"))
+            .Map("q1", Doc.Of("c"), Doc.Of("a"));
+        using var pipeline = new RetrievalPipeline();
+        pipeline.QueryProcessors.Add(new AddVariant("q1"));
+
+        var results = await pipeline.ProcessAsync(collection, "q", topK: 2, contentSelector: Text);
+
+        Assert.Equal(["a", "c", "b"], results.Chunks.Select(c => c.Content));
+        Assert.Equal((1.0 / 61) + (1.0 / 62), results.Chunks[0].Score, 12);
+        Assert.Equal(1.0 / 61, results.Chunks[1].Score, 12);
+        Assert.Equal(1.0 / 62, results.Chunks[2].Score, 12);
+    }
+
+    [Fact]
     public async Task TreeTraversal_SearchesThreeTimesTopKAndReturnsAtMostTopK()
     {
         var collection = new SearchMapCollection().Map(
