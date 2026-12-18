@@ -74,6 +74,43 @@ public class BertTokenizerTests
         Assert.Equal("hello cafe", Tokens("Hello Café", ("vocab.txt", Vocabulary)));
     }
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public void FindsTheSeparatorsInTheVocabulary(bool folder, bool withConfig)
+    {
+        // [CLS] and [SEP] are 2 and 3 here, not 101 and 102 as in the vocabulary of bert-base-uncased.
+        (string, string)[] files = withConfig
+            ? [("vocab.txt", Vocabulary), ("tokenizer_config.json", """{ "tokenizer_class": "BertTokenizer" }""")]
+            : [("vocab.txt", Vocabulary)];
+
+        var found = InFolder(files, f => TokenizerFactory.DiscoverSpecialTokens(folder ? f : Path.Combine(f, "vocab.txt")));
+
+        Assert.Equal(((int?)2, (int?)3, false), found);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void PreparesAPairFromTheVocabularyAlone(bool folder)
+    {
+        // As CrossEncoderReranker prepares it, with TokenizerPath naming the folder or vocab.txt itself.
+        var ids = InFolder([("vocab.txt", Vocabulary)], f =>
+        {
+            string path = folder ? f : Path.Combine(f, "vocab.txt");
+            var (bos, sep, doubleSeparator) = TokenizerFactory.DiscoverSpecialTokens(path);
+            return new TextPairTokenizer(
+                TokenizerFactory.LoadTokenizer(path), 64, bos!.Value, sep!.Value, doubleSeparator,
+                TokenizerFactory.DiscoverNormalization(path),
+                TokenizerFactory.DiscoverAddedTokens(path),
+                TokenizerFactory.DiscoverTrailingSpaceToken(path)).TokenizePairs(["Hello"], ["cafe"]).TokenIds[0];
+        });
+
+        Assert.Equal(new long[] { 2, 6, 3, 5, 3 }, ids);
+    }
+
     private static string Tokens(string text, params (string Name, string Content)[] files)
         => InFolder(files, folder => string.Join(" ", TokenizerFactory.LoadTokenizer(folder).EncodeToTokens(text, out _).Select(t => t.Value)));
 
