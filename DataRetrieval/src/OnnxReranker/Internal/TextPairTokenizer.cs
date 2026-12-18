@@ -42,9 +42,12 @@ internal sealed class TextPairTokenizer
     // The added tokens by their first character, the longest first.
     private readonly Dictionary<char, AddedToken[]>? _addedTokens;
 
+    // The token for white space at the end of a text, that the tokenizer drops ("▁" of XLM-RoBERTa).
+    private readonly int? _trailingSpaceId;
+
     public TextPairTokenizer(
         Tokenizer tokenizer, int maxTokenLength, int bosTokenId, int sepTokenId, bool doubleSeparator = false, NormalizationForm? normalization = null,
-        IReadOnlyList<AddedToken>? addedTokens = null)
+        IReadOnlyList<AddedToken>? addedTokens = null, int? trailingSpaceId = null)
     {
         _tokenizer = tokenizer ?? throw new ArgumentNullException(nameof(tokenizer));
         _maxTokenLength = maxTokenLength;
@@ -52,6 +55,7 @@ internal sealed class TextPairTokenizer
         _sepTokenId = sepTokenId;
         _doubleSeparator = doubleSeparator;
         _normalization = normalization;
+        _trailingSpaceId = trailingSpaceId;
         if (addedTokens is { Count: > 0 })
         {
             _addedTokens = addedTokens
@@ -224,5 +228,8 @@ internal sealed class TextPairTokenizer
 
         foreach (var token in _tokenizer.EncodeToTokens(text.Substring(start, end - start), out _))
             ids.Add(token.Id);
+
+        if (_trailingSpaceId is { } trailingSpace && char.IsWhiteSpace(text[end - 1]))
+            ids.Add(trailingSpace);
     }
 }
