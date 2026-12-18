@@ -28,6 +28,18 @@ public class SelfRagOrchestrator
     public int MaxRetries { get; init; } = 1;
 
     /// <summary>
+    /// Gets what the collection contains, for example "the IT policies and how-to guides of Contoso",
+    /// or <see langword="null"/>. Default: <see langword="null"/>.
+    /// </summary>
+    /// <remarks>
+    /// Without it, the model decides whether to search from the query alone: it answers a query that
+    /// looks general, such as "How do I reset my password?", from its own knowledge, even when the
+    /// collection has the answer for that organization. With it, the model searches for any query on
+    /// those topics, as the routing prompts of adaptive RAG do with a description of the vector store.
+    /// </remarks>
+    public string? KnowledgeDescription { get; init; }
+
+    /// <summary>
     /// Initializes a new instance of the <see cref="SelfRagOrchestrator"/> class.
     /// </summary>
     /// <param name="chatClient">The chat client for LLM inference.</param>
@@ -97,7 +109,11 @@ public class SelfRagOrchestrator
     private async Task<(bool NeedsRetrieval, string Reasoning)> DecideRetrievalAsync(
         string query, CancellationToken ct)
     {
+        var knowledge = string.IsNullOrWhiteSpace(KnowledgeDescription)
+            ? ""
+            : $"The knowledge base contains {KnowledgeDescription}. If the query is about these topics, even if it looks general → needsRetrieval = true\n\n";
         var prompt = "You are an AI assistant deciding whether external retrieval is needed to answer a query.\n\n" +
+            knowledge +
             "Rules:\n" +
             "- If the query asks about SPECIFIC technical details, APIs, or framework features → needsRetrieval = true\n" +
             "- If the query asks about GENERAL concepts that are widely known → needsRetrieval = false\n" +

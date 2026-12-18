@@ -2,6 +2,7 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using CommunityToolkit.DataRetrieval.UnitTests.Utils;
+using Microsoft.Extensions.AI;
 
 namespace CommunityToolkit.DataRetrieval.UnitTests.Retrieval;
 
@@ -145,5 +146,28 @@ public class SelfRagOrchestratorTests
 
         Assert.Equal(3, callCount); // No retry calls
         Assert.Equal(1.0, result.AverageScore);
+    }
+
+    [Fact]
+    public async Task GenerateAsync_KnowledgeDescription_IsInTheRetrievalDecision()
+    {
+        string? decisionPrompt = null;
+        var client = new TestChatClient
+        {
+            GetResponseAsyncCallback = (messages, _, _) =>
+            {
+                decisionPrompt ??= messages.Last().Text;
+                return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant,
+                    "{\"needsRetrieval\": true, \"reasoning\": \"on topic\", \"relevance\": 5, \"faithfulness\": 5, \"critique\": \"ok\"}")));
+            },
+        };
+        var collection = new TestVectorStoreCollection();
+        collection.AddSearchResult("Open Settings, choose Security and select Reset password.", 0.9);
+        var orchestrator = new SelfRagOrchestrator(client) { KnowledgeDescription = "the IT policies and how-to guides of Contoso" };
+
+        var result = await orchestrator.GenerateAsync(collection, "How do I reset my password?", r => (string)r["content"]!);
+
+        Assert.Contains("The knowledge base contains the IT policies and how-to guides of Contoso.", decisionPrompt);
+        Assert.True(result.NeedsRetrieval);
     }
 }
