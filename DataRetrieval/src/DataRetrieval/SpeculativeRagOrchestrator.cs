@@ -98,13 +98,18 @@ public class SpeculativeRagOrchestrator
 
         var verification = await VerifyDraftsAsync(query, drafts, cancellationToken);
 
-        var bestDraft = drafts.FirstOrDefault(d => d.Index == verification.BestDraftIndex)
-            ?? drafts.First();
+        // An index that is no draft is no choice: the first draft, as when the verification can't be read.
+        var bestDraft = drafts.FirstOrDefault(d => d.Index == verification.BestDraftIndex);
+        if (bestDraft is null)
+        {
+            bestDraft = drafts.First();
+            verification = FailedVerification();
+        }
 
         return new SpeculativeRagResult
         {
             Answer = bestDraft.Text,
-            BestDraftIndex = verification.BestDraftIndex,
+            BestDraftIndex = bestDraft.Index,
             Confidence = verification.Confidence,
             VerificationReasoning = verification.Reasoning,
             Drafts = drafts.Select(d => new DraftResult
@@ -165,9 +170,12 @@ public class SpeculativeRagOrchestrator
         }
         catch (JsonException)
         {
-            return new VerificationResponse { BestDraftIndex = 1, Confidence = 0.5, Reasoning = "verification failed" };
+            return FailedVerification();
         }
     }
+
+    private static VerificationResponse FailedVerification()
+        => new() { BestDraftIndex = 1, Confidence = 0.5, Reasoning = "verification failed" };
 
     private sealed class Draft
     {
