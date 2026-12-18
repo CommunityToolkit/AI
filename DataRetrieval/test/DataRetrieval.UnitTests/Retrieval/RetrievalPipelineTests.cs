@@ -36,6 +36,34 @@ public class RetrievalPipelineTests
     }
 
     [Fact]
+    public async Task CopiesTheEntriesOfDictionaryRecordsIntoTheChunk()
+    {
+        // The records of dynamic collections are dictionaries.
+        var collection = new TestVectorStoreCollection();
+        collection.AddSearchResult("a", 0.9, new() { ["Source"] = "src/A.cs" });
+        using var pipeline = new RetrievalPipeline();
+
+        var results = await pipeline.ProcessAsync(collection, "q", contentSelector: r => (string)r["content"]!);
+
+        var chunk = Assert.Single(results.Chunks);
+        Assert.Equal("a", chunk.Content);
+        Assert.Equal("src/A.cs", chunk.Record["Source"]);
+    }
+
+    [Fact]
+    public async Task SkipsTheIndexersOfRecordClasses()
+    {
+        var collection = new SearchMapCollection<IndexedDoc>().Map("q", new IndexedDoc { Text = "a" });
+        using var pipeline = new RetrievalPipeline();
+
+        var results = await pipeline.ProcessAsync(collection, "q", contentSelector: d => d.Text);
+
+        var record = Assert.Single(results.Chunks).Record;
+        Assert.Equal("a", record["Text"]);
+        Assert.False(record.ContainsKey("Item"));
+    }
+
+    [Fact]
     public async Task RunsTheProcessorsInOrderAndSearchesEveryVariant()
     {
         var collection = new SearchMapCollection()
@@ -172,5 +200,12 @@ public class RetrievalPipelineTests
             calls.Add(name);
             return Task.FromResult(results);
         }
+    }
+
+    public sealed class IndexedDoc
+    {
+        public string Text { get; set; } = string.Empty;
+
+        public string this[string field] => field == nameof(Text) ? Text : string.Empty;
     }
 }

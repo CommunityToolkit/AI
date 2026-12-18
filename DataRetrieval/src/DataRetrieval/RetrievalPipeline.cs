@@ -135,11 +135,23 @@ public sealed class RetrievalPipeline : IDisposable
                     var chunk = new RetrievalChunk(content, result.Score ?? 0.0);
 
                     // Populate record dictionary for downstream reconstruction
-                    if (result.Record is not null)
+                    if (result.Record is IEnumerable<KeyValuePair<string, object?>> entries)
+                    {
+                        // The records of dynamic collections are dictionaries: their entries are the fields.
+                        foreach (var entry in entries)
+                        {
+                            chunk.Record[entry.Key] = entry.Value;
+                        }
+                    }
+                    else if (result.Record is not null)
                     {
                         foreach (var prop in result.Record.GetType().GetProperties())
                         {
-                            chunk.Record[prop.Name] = prop.GetValue(result.Record);
+                            // An indexer has no single value to read.
+                            if (prop.CanRead && prop.GetIndexParameters().Length == 0)
+                            {
+                                chunk.Record[prop.Name] = prop.GetValue(result.Record);
+                            }
                         }
                     }
 
