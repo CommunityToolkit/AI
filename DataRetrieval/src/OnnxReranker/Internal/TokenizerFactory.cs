@@ -52,7 +52,7 @@ internal static class TokenizerFactory
         }
 
         if (configPath == null)
-            return (null, null, false);
+            return DiscoverSpecialTokensFromTokenizerJson(tokenizerPath);
 
         var json = File.ReadAllText(configPath);
         using var doc = JsonDocument.Parse(json);
@@ -114,6 +114,66 @@ internal static class TokenizerFactory
         bool doubleSep = tokClass is "RobertaTokenizer" or "GPT2Tokenizer" or "XLMRobertaTokenizer";
 
         return (bosId, sepId, doubleSep);
+    }
+
+    // Without a tokenizer_config.json, the separators come from the post_processor of tokenizer.json,
+    // which is where Hugging Face tokenizers declare how a pair of texts is encoded.
+    private static (int? BosTokenId, int? SepTokenId, bool DoubleSeparator) DiscoverSpecialTokensFromTokenizerJson(string tokenizerPath)
+    {
+        var path = Directory.Exists(tokenizerPath) ? Path.Combine(tokenizerPath, "tokenizer.json") : tokenizerPath;
+        if (!File.Exists(path) || !Path.GetFileName(path).Equals("tokenizer.json", StringComparison.OrdinalIgnoreCase))
+            return (null, null, false);
+
+        using var doc = JsonDocument.Parse(File.ReadAllText(path));
+        if (!doc.RootElement.TryGetProperty("post_processor", out var processor))
+            return (null, null, false);
+
+        return FromPostProcessor(processor);
+    }
+
+    private static (int? BosTokenId, int? SepTokenId, bool DoubleSeparator) FromPostProcessor(JsonElement processor)
+    {
+        if (processor.ValueKind != JsonValueKind.Object)
+            return (null, null, false);
+
+        var type = processor.TryGetProperty("type", out var t) ? t.GetString() : null;
+        switch (type)
+        {
+            case "Sequence" when processor.TryGetProperty("processors", out var items):
+                foreach (var item in items.EnumerateArray())
+                {
+                    var found = FromPostProcessor(item);
+                    if (found.BosTokenId != null && found.SepTokenId != null)
+                        return found;
+                }
+
+                return (null, null, false);
+
+            // "cls": ["<s>", 0], "sep": ["</s>", 2]; RoBERTa puts two separators between the texts.
+            case "BertProcessing" or "RobertaProcessing":
+                return (processor.GetProperty("cls")[1].GetInt32(), processor.GetProperty("sep")[1].GetInt32(), type == "RobertaProcessing");
+
+            // The pair template: [CLS] $A [SEP] $B [SEP], or <s> $A </s> </s> $B </s>.
+            case "TemplateProcessing" when processor.TryGetProperty("pair", out var pair) && processor.TryGetProperty("special_tokens", out var specials):
+                int? Id(JsonElement item) =>
+                    item.TryGetProperty("SpecialToken", out var special)
+                    && specials.TryGetProperty(special.GetProperty("id").GetString()!, out var token)
+                        ? token.GetProperty("ids")[0].GetInt32()
+                        : null;
+                bool IsSequence(JsonElement item, string id) =>
+                    item.TryGetProperty("Sequence", out var sequence) && sequence.GetProperty("id").GetString() == id;
+
+                var items2 = pair.EnumerateArray().ToList();
+                int a = items2.FindIndex(i => IsSequence(i, "A"));
+                int b = items2.FindIndex(i => IsSequence(i, "B"));
+                if (a <= 0 || b <= a + 1)
+                    return (null, null, false);
+
+                return (Id(items2[a - 1]), Id(items2[a + 1]), b - a - 1 >= 2);
+
+            default:
+                return (null, null, false);
+        }
     }
 
     /// <summary>

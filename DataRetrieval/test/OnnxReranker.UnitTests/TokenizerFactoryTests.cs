@@ -48,4 +48,29 @@ public class TokenizerFactoryTests(RerankerModel model)
         using var json = JsonDocument.Parse(File.ReadAllText(Path.Combine(model.TokenizerPath, "tokenizer.json")));
         return json.RootElement.GetProperty("model").GetProperty("vocab").GetProperty(token).GetInt32();
     }
+
+    [Fact]
+    public async Task WorksWithOnlyTheTokenizerJsonOfTheModel()
+    {
+        // A folder with only model.onnx and tokenizer.json, without tokenizer_config.json.
+        string folder = Path.Combine(Path.GetTempPath(), "dataretrieval-tokenizer-json-only-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            File.Copy(Path.Combine(model.TokenizerPath, "tokenizer.json"), Path.Combine(folder, "tokenizer.json"));
+
+            var (bos, sep, doubleSeparator) = TokenizerFactory.DiscoverSpecialTokens(folder);
+            Assert.Equal(50281, bos);
+            Assert.Equal(50282, sep);
+            Assert.False(doubleSeparator);
+
+            using var reranker = new CrossEncoderReranker(new CrossEncoderRerankerOptions { ModelPath = model.ModelPath, TokenizerPath = folder });
+            var reranked = await reranker.RerankAsync("How do I reset my password?", [new("The cafeteria opens at 8 am.", 0.9), new("To reset your password, open Settings.", 0.5)]);
+            Assert.StartsWith("To reset your password", reranked[0].Content);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
 }
