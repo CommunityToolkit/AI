@@ -100,6 +100,54 @@ public class CrossEncoderRerankerTests(RerankerModel model)
     }
 
     [Fact]
+    public async Task ScoresTheSameWhenTheFirstCallsComeTogether()
+    {
+        // The first calls find the model not loaded yet: one loads it, the others wait for it.
+        using var loaded = CreateReranker();
+        double expected = (await loaded.RerankAsync(Query, [new RetrievalChunk(Answer, 0.5)]))[0].RerankScore!.Value;
+        using var reranker = CreateReranker();
+
+        var scores = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(async () =>
+            (await reranker.RerankAsync(Query, [new RetrievalChunk(Answer, 0.5)]))[0].RerankScore!.Value)));
+
+        Assert.All(scores, score => Assert.Equal(expected, score));
+    }
+
+    // The tests reference the CPU build of ONNX Runtime, which has no CUDA execution provider.
+    [Fact]
+    public async Task RunsOnTheCpuWhenTheGpuCannotBeUsedAndFallbackToCpuIsOn()
+    {
+        using var cpu = CreateReranker();
+        using var gpu = new CrossEncoderReranker(new CrossEncoderRerankerOptions
+        {
+            ModelPath = model.ModelPath,
+            TokenizerPath = model.TokenizerPath,
+            GpuDeviceId = 0,
+            FallbackToCpu = true,
+        });
+
+        var expected = await cpu.RerankAsync(Query, Chunks());
+        var reranked = await gpu.RerankAsync(Query, Chunks());
+
+        Assert.Equal(expected.Select(c => (c.Content, c.RerankScore)), reranked.Select(c => (c.Content, c.RerankScore)));
+    }
+
+    [Fact]
+    public async Task ThrowsWhenTheGpuCannotBeUsedAndFallbackToCpuIsOff()
+    {
+        using var gpu = new CrossEncoderReranker(new CrossEncoderRerankerOptions
+        {
+            ModelPath = model.ModelPath,
+            TokenizerPath = model.TokenizerPath,
+            GpuDeviceId = 0,
+        });
+
+        // The CPU build has no CUDA entry point; a CUDA build on a machine without CUDA fails in ONNX Runtime.
+        var error = await Assert.ThrowsAnyAsync<Exception>(() => gpu.RerankAsync(Query, Chunks()));
+        Assert.True(error is EntryPointNotFoundException or Microsoft.ML.OnnxRuntime.OnnxRuntimeException, error.ToString());
+    }
+
+    [Fact]
     public void RequiresABatchSizeOfAtLeastOne()
     {
         Assert.Throws<ArgumentException>(() => CreateReranker(batchSize: 0));
