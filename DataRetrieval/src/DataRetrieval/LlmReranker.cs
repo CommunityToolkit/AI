@@ -37,7 +37,8 @@ public class LlmReranker : RetrievalResultProcessor
     public override async Task<RetrievalResults> ProcessAsync(
         RetrievalResults results, RetrievalQuery query, CancellationToken cancellationToken = default)
     {
-        if (results.Chunks.Count <= 2)
+        // Two passages or fewer stay in the order of the search, unless MaxResults leaves one out: the model chooses then.
+        if (results.Chunks.Count <= Math.Min(2, MaxResults))
             return results;
 
         var candidates = results.Chunks.Take(MaxCandidates).ToList();
