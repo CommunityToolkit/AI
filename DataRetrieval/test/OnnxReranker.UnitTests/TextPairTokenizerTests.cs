@@ -31,10 +31,26 @@ public class TextPairTokenizerTests(RerankerModel model)
     {
         var ids = Tokens(Create(32).TokenizePairs([LongText], [LongText]));
 
-        // 32 tokens: [CLS], 15 of the query, [SEP], 14 of the passage, [SEP].
+        // As longest_first in Hugging Face tokenizers: [CLS], 14 of the query, [SEP], 15 of the passage, [SEP].
         Assert.Equal(32, ids.Count);
-        Assert.Equal(16, ids.IndexOf(Sep));
+        Assert.Equal(15, ids.IndexOf(Sep));
         Assert.Equal(Sep, ids[^1]);
+    }
+
+    [Theory]
+    [InlineData(true, 14)]
+    [InlineData(false, 15)]
+    public void GivesTheOddTokenToTheTextThatWasLonger(bool shortQuery, int queryTokens)
+    {
+        // 20 tokens, longer than half of the 29 that two texts share in 32.
+        string medium = string.Join(" ", Enumerable.Repeat("The quick brown fox jumps over the lazy dog.", 2));
+
+        var ids = Tokens(shortQuery
+            ? Create(32).TokenizePairs([medium], [LongText])
+            : Create(32).TokenizePairs([LongText], [medium]));
+
+        Assert.Equal(32, ids.Count);
+        Assert.Equal(1 + queryTokens, ids.IndexOf(Sep));
     }
 
     [Fact]
