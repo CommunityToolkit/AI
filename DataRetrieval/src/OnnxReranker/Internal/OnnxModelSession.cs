@@ -26,7 +26,8 @@ internal sealed class OnnxModelSession : IDisposable
     private readonly OnnxModelMetadata _metadata;
 
     // One for all the runs, alive as long as the session. InferenceSession.Run passes only the native handle on, so a
-    // RunOptions that nothing else refers to can be finalized, and its native object freed, while the run is going.
+    // RunOptions that nothing else refers to can be finalized, and its native object freed, while the run is going
+    // (https://github.com/microsoft/onnxruntime/pull/34705).
     private readonly RunOptions _runOptions;
 
     public OnnxModelMetadata Metadata => _metadata;

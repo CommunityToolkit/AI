@@ -276,8 +276,9 @@ internal static class TokenizerFactory
     /// <summary>
     /// The id of the token that the Metaspace pre-tokenizer of tokenizer.json gives a text that ends with white
     /// space, "▁" for XLM-RoBERTa: Hugging Face tokenizers keeps it, the SentencePiece tokenizer of
-    /// Microsoft.ML.Tokenizers does not. Null without Metaspace, when white space is split off before it, or when
-    /// the normalizer strips the end of the text, as the one of DeBERTa-v3.
+    /// Microsoft.ML.Tokenizers 3.0.0 does not (https://github.com/dotnet/machinelearning/pull/8053). Null without
+    /// Metaspace, when white space is split off before it, or when the normalizer strips the end of the text, as the
+    /// one of DeBERTa-v3.
     /// </summary>
     public static int? DiscoverTrailingSpaceToken(string tokenizerPath)
     {
@@ -468,8 +469,8 @@ internal static class TokenizerFactory
     }
 
     // A BERT tokenizer with the BertNormalizer and the BertPreTokenizer of Hugging Face tokenizers. BertTokenizer of
-    // Microsoft.ML.Tokenizers is not used: it drops symbols such as "=", "+" and emoji, and it joins the words
-    // around a tab or a new line.
+    // Microsoft.ML.Tokenizers 3.0.0 is not used: it drops symbols such as "=", "+" and emoji, and it joins the words
+    // around a tab or a new line. https://github.com/dotnet/machinelearning/pull/7820 fixes it after 3.0.0.
     private static Tokenizer CreateWordPiece(Stream vocab, BertTextNormalizer normalizer, string unknownToken, string prefix = "##", int maxInputCharsPerWord = 100)
         => WordPieceTokenizer.Create(vocab, new WordPieceOptions
         {
