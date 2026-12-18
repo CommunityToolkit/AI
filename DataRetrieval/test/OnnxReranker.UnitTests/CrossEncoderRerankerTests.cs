@@ -8,8 +8,8 @@ public class CrossEncoderRerankerTests(RerankerModel model)
     private const string Query = "How do I reset my password?";
     private const string Answer = "To reset your password, open Settings, choose Security and select Reset password.";
 
-    private CrossEncoderReranker CreateReranker(int batchSize = 32)
-        => new(new CrossEncoderRerankerOptions { ModelPath = model.ModelPath, TokenizerPath = model.TokenizerPath, BatchSize = batchSize });
+    private CrossEncoderReranker CreateReranker()
+        => new(new CrossEncoderRerankerOptions { ModelPath = model.ModelPath, TokenizerPath = model.TokenizerPath });
 
     private static List<RetrievalChunk> Chunks() =>
     [
@@ -26,5 +26,16 @@ public class CrossEncoderRerankerTests(RerankerModel model)
         var reranked = await reranker.RerankAsync(Query, Chunks());
 
         Assert.Equal(Answer, reranked[0].Content);
+    }
+
+    [Fact]
+    public async Task ScoresAPassageTheSameWayWhateverTheOtherPassages()
+    {
+        using var reranker = CreateReranker();
+
+        var alone = (await reranker.RerankAsync(Query, [new RetrievalChunk(Answer, 0.5)]))[0].Score;
+        var withOthers = (await reranker.RerankAsync(Query, Chunks())).Single(c => c.Content == Answer).Score;
+
+        Assert.Equal(alone, withOthers);
     }
 }

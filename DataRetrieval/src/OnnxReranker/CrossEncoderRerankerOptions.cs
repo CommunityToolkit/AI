@@ -20,8 +20,15 @@ public sealed class CrossEncoderRerankerOptions
     /// <summary>Maximum token length for the combined query + document pair. Default: 512.</summary>
     public int MaxTokenLength { get; set; } = 512;
 
-    /// <summary>Batch size for ONNX inference. Default: 32.</summary>
-    public int BatchSize { get; set; } = 32;
+    /// <summary>Batch size for ONNX inference. Default: 1.</summary>
+    /// <remarks>
+    /// The pairs of a batch are padded to the longest one. With a quantized model (for example int8),
+    /// the padding changes the scores of the shorter pairs, so a passage would get a different score
+    /// depending on the other passages. One pair at a time gives every passage the same score in every
+    /// call, and on a CPU it is not slower; a larger batch can be faster with a full-precision model
+    /// on a GPU.
+    /// </remarks>
+    public int BatchSize { get; set; } = 1;
 
     /// <summary>
     /// Optional GPU device ID. Null = CPU only.

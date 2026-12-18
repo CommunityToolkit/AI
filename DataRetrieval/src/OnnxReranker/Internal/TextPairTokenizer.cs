@@ -53,35 +53,50 @@ internal sealed class TextPairTokenizer
     /// <summary>
     /// Tokenizes a batch of query-document pairs for cross-encoder scoring.
     /// </summary>
+    /// <remarks>
+    /// The pairs are padded to the longest pair of the batch, not to the maximum token length,
+    /// so a batch of one pair has no padding.
+    /// </remarks>
     public TokenizedBatch TokenizePairs(IReadOnlyList<string> queries, IReadOnlyList<string> documents)
     {
         if (queries.Count != documents.Count)
             throw new ArgumentException("queries and documents must have the same length.");
 
         int batchSize = queries.Count;
+        var pairs = new (List<int> Ids, int FirstSepIdx)[batchSize];
+        for (int i = 0; i < batchSize; i++)
+            pairs[i] = TokenizeSinglePair(queries[i], documents[i]);
+
+        int sequenceLength = batchSize == 0 ? 0 : pairs.Max(p => p.Ids.Count);
         var allTokenIds = new long[batchSize][];
         var allAttentionMasks = new long[batchSize][];
         var allTokenTypeIds = new long[batchSize][];
 
         for (int i = 0; i < batchSize; i++)
         {
-            var tokenIds = new long[_maxTokenLength];
-            var attentionMask = new long[_maxTokenLength];
-            var tokenTypeIds = new long[_maxTokenLength];
+            var tokenIds = new long[sequenceLength];
+            var attentionMask = new long[sequenceLength];
+            var tokenTypeIds = new long[sequenceLength];
+            var (ids, firstSepIdx) = pairs[i];
 
-            TokenizeSinglePair(queries[i], documents[i], tokenIds, attentionMask, tokenTypeIds);
+            for (int s = 0; s < ids.Count; s++)
+            {
+                tokenIds[s] = ids[s];
+                attentionMask[s] = 1;
+
+                // Models with a double separator (RoBERTa, XLM-RoBERTa) have a single segment.
+                tokenTypeIds[s] = _doubleSeparator || s <= firstSepIdx ? 0 : 1;
+            }
 
             allTokenIds[i] = tokenIds;
             allAttentionMasks[i] = attentionMask;
             allTokenTypeIds[i] = tokenTypeIds;
         }
 
-        return new TokenizedBatch(allTokenIds, allAttentionMasks, allTokenTypeIds, _maxTokenLength);
+        return new TokenizedBatch(allTokenIds, allAttentionMasks, allTokenTypeIds, sequenceLength);
     }
 
-    private void TokenizeSinglePair(
-        string textA, string textB,
-        long[] tokenIds, long[] attentionMask, long[] tokenTypeIds)
+    private (List<int> Ids, int FirstSepIdx) TokenizeSinglePair(string textA, string textB)
     {
         if (_normalization is { } form)
         {
@@ -124,13 +139,6 @@ internal sealed class TextPairTokenizer
 
         combined.Add(_sepTokenId);
 
-        for (int s = 0; s < combined.Count; s++)
-        {
-            tokenIds[s] = combined[s];
-            attentionMask[s] = 1;
-
-            // Models with a double separator (RoBERTa, XLM-RoBERTa) have a single segment.
-            tokenTypeIds[s] = _doubleSeparator || s <= firstSepIdx ? 0 : 1;
-        }
+        return (combined, firstSepIdx);
     }
 }
