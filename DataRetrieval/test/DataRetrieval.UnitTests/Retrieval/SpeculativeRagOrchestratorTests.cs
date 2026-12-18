@@ -85,6 +85,25 @@ public class SpeculativeRagOrchestratorTests
     }
 
     [Fact]
+    public async Task GenerateAsync_WritesEveryDraftWithAPassage()
+    {
+        // One passage and three drafts: each draft gets the passage. The drafter answers with its prompt.
+        using var drafter = new TestChatClient
+        {
+            GetResponseAsyncCallback = (messages, _, _) =>
+                Task.FromResult(new Microsoft.Extensions.AI.ChatResponse(
+                    new Microsoft.Extensions.AI.ChatMessage(Microsoft.Extensions.AI.ChatRole.Assistant, messages.Last().Text))),
+        };
+        using var verifier = TestChatClient.WithJsonResponse("""{"bestDraftIndex": 3, "confidence": 0.9}""");
+        var collection = new SearchMapCollection().Map("q", Doc.Of("the only passage"));
+
+        var result = await new SpeculativeRagOrchestrator(drafter, verifier).GenerateAsync(collection, "q", d => d.Text);
+
+        Assert.Equal(3, result.Drafts.Count);
+        Assert.All(result.Drafts, d => Assert.Contains("the only passage", d.Text));
+    }
+
+    [Fact]
     public async Task GenerateAsync_UnreadableVerification_FallsBackToFirstDraft()
     {
         using var drafter = new TestChatClient

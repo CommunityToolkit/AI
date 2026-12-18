@@ -127,7 +127,9 @@ public class SpeculativeRagOrchestrator
 
         for (int i = 0; i < subsetCount; i++)
         {
-            var start = (int)Math.Round((double)i * chunkCount / subsetCount);
+            // With more than twice as many drafts as passages, the last subsets would start after the last passage:
+            // they take it again, so that no draft is written without a passage.
+            var start = Math.Min((int)Math.Round((double)i * chunkCount / subsetCount), chunkCount - 1);
             var end = Math.Min(start + Math.Max(2, chunkCount / subsetCount + 1), chunkCount);
             subsets.Add(chunks.Skip(start).Take(end - start).ToArray());
         }
