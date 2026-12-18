@@ -14,10 +14,10 @@ public class AdaptiveRouterTests
     }
 
     [Theory]
-    [InlineData("vector")]
-    [InlineData("tree")]
-    [InlineData("entity")]
-    public async Task ProcessAsync_ValidParadigm_SetsMetadata(string paradigm)
+    [InlineData("vector", "Vector")]
+    [InlineData("tree", "TreeTraversal")]
+    [InlineData("entity", "EntityFiltered")]
+    public async Task ProcessAsync_ValidParadigm_SetsMetadata(string paradigm, string searchParadigm)
     {
         using var client = TestChatClient.WithJsonResponse(
             $$"""{"paradigm": "{{paradigm}}", "reasoning": "test reasoning"}""");
@@ -26,7 +26,7 @@ public class AdaptiveRouterTests
 
         var output = await router.ProcessAsync(query);
 
-        Assert.Equal(paradigm, output.Metadata["search_paradigm"]);
+        Assert.Equal(searchParadigm, output.Metadata["search_paradigm"]);
     }
 
     [Fact]
@@ -39,7 +39,7 @@ public class AdaptiveRouterTests
 
         var output = await router.ProcessAsync(query);
 
-        Assert.Equal("vector", output.Metadata["search_paradigm"]);
+        Assert.Equal("Vector", output.Metadata["search_paradigm"]);
     }
 
     [Fact]
@@ -60,7 +60,7 @@ public class AdaptiveRouterTests
 
         var output = await router.ProcessAsync(query);
 
-        Assert.Equal("vector", output.Metadata["search_paradigm"]);
+        Assert.Equal("Vector", output.Metadata["search_paradigm"]);
     }
 
     [Fact]
@@ -85,6 +85,6 @@ public class AdaptiveRouterTests
 
         var output = await router.ProcessAsync(query);
 
-        Assert.Equal("vector", output.Metadata["search_paradigm"]);
+        Assert.Equal("Vector", output.Metadata["search_paradigm"]);
     }
 }
