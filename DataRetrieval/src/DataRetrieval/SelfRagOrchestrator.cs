@@ -81,7 +81,7 @@ public class SelfRagOrchestrator
         _logger?.LogDebug("Self-RAG critique: relevance={Relevance}, faithfulness={Faithfulness}, avg={Avg}",
             relevance, faithfulness, avgScore);
 
-        if (avgScore < AcceptanceThreshold && MaxRetries > 0)
+        for (int retry = 0; avgScore < AcceptanceThreshold && retry < MaxRetries; retry++)
         {
             _logger?.LogInformation("Self-RAG score {Score} below threshold {Threshold} — retrying with forced retrieval",
                 avgScore, AcceptanceThreshold);
