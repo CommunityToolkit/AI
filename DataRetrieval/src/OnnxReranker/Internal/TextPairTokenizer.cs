@@ -39,8 +39,12 @@ internal sealed class TextPairTokenizer
     private readonly bool _doubleSeparator;
     private readonly NormalizationForm? _normalization;
 
+    // The added tokens by their first character, the longest first.
+    private readonly Dictionary<char, AddedToken[]>? _addedTokens;
+
     public TextPairTokenizer(
-        Tokenizer tokenizer, int maxTokenLength, int bosTokenId, int sepTokenId, bool doubleSeparator = false, NormalizationForm? normalization = null)
+        Tokenizer tokenizer, int maxTokenLength, int bosTokenId, int sepTokenId, bool doubleSeparator = false, NormalizationForm? normalization = null,
+        IReadOnlyList<AddedToken>? addedTokens = null)
     {
         _tokenizer = tokenizer ?? throw new ArgumentNullException(nameof(tokenizer));
         _maxTokenLength = maxTokenLength;
@@ -48,6 +52,12 @@ internal sealed class TextPairTokenizer
         _sepTokenId = sepTokenId;
         _doubleSeparator = doubleSeparator;
         _normalization = normalization;
+        if (addedTokens is { Count: > 0 })
+        {
+            _addedTokens = addedTokens
+                .GroupBy(token => token.Content[0])
+                .ToDictionary(group => group.Key, group => group.OrderByDescending(token => token.Content.Length).ToArray());
+        }
     }
 
     /// <summary>
@@ -104,8 +114,8 @@ internal sealed class TextPairTokenizer
             textB = textB.Normalize(form);
         }
 
-        var encodedA = _tokenizer.EncodeToTokens(textA, out _);
-        var encodedB = _tokenizer.EncodeToTokens(textB, out _);
+        var encodedA = Encode(textA);
+        var encodedB = Encode(textB);
 
         // When the pair is too long, the end of the longer text goes first, as the "longest_first"
         // truncation of Hugging Face tokenizers: the separators stay, and a long query does not push
@@ -133,7 +143,7 @@ internal sealed class TextPairTokenizer
         combined.Add(_bosTokenId);
 
         for (int j = 0; j < lengthA; j++)
-            combined.Add(encodedA[j].Id);
+            combined.Add(encodedA[j]);
 
         combined.Add(_sepTokenId);
 
@@ -143,10 +153,76 @@ internal sealed class TextPairTokenizer
         int firstSepIdx = combined.Count - 1;
 
         for (int j = 0; j < lengthB; j++)
-            combined.Add(encodedB[j].Id);
+            combined.Add(encodedB[j]);
 
         combined.Add(_sepTokenId);
 
         return (combined, firstSepIdx);
+    }
+
+    // The ids of a text. As the added vocabulary of Hugging Face tokenizers, the added tokens are matched
+    // first, the longest at the leftmost place, and the tokenizer reads the text between them.
+    private List<int> Encode(string text)
+    {
+        var ids = new List<int>();
+        int segmentStart = 0;
+        int index = 0;
+        while (index < text.Length)
+        {
+            if (Match(text, index) is not { } token)
+            {
+                index++;
+                continue;
+            }
+
+            int start = index;
+            int end = index + token.Content.Length;
+            if (token.LeftStrip)
+            {
+                while (start > segmentStart && char.IsWhiteSpace(text[start - 1]))
+                    start--;
+            }
+
+            if (token.RightStrip)
+            {
+                while (end < text.Length && char.IsWhiteSpace(text[end]))
+                    end++;
+            }
+
+            EncodeSegment(text, segmentStart, start, ids);
+            ids.Add(token.Id);
+            segmentStart = index = end;
+        }
+
+        EncodeSegment(text, segmentStart, text.Length, ids);
+        return ids;
+    }
+
+    private AddedToken? Match(string text, int index)
+    {
+        if (_addedTokens is null || !_addedTokens.TryGetValue(text[index], out var candidates))
+            return null;
+
+        foreach (var token in candidates)
+        {
+            int end = index + token.Content.Length;
+            if (end <= text.Length
+                && string.CompareOrdinal(text, index, token.Content, 0, token.Content.Length) == 0
+                && (!token.SingleWord || ((index == 0 || !IsWordCharacter(text[index - 1])) && (end == text.Length || !IsWordCharacter(text[end])))))
+                return token;
+        }
+
+        return null;
+    }
+
+    private static bool IsWordCharacter(char c) => char.IsLetterOrDigit(c) || c == '_';
+
+    private void EncodeSegment(string text, int start, int end, List<int> ids)
+    {
+        if (end <= start)
+            return;
+
+        foreach (var token in _tokenizer.EncodeToTokens(text.Substring(start, end - start), out _))
+            ids.Add(token.Id);
     }
 }
