@@ -317,11 +317,21 @@ internal static class TokenizerFactory
             throw new FileNotFoundException(
                 $"BERT tokenizer requires vocab.txt in '{directory}'.");
 
-        var lowerCase = config.TryGetProperty("do_lower_case", out var lc) && lc.GetBoolean();
+        // As the BertTokenizer of transformers: lower-cased unless do_lower_case is false, and the accents
+        // stripped when lower-casing unless strip_accents says otherwise.
+        bool lowerCase = OptionalBoolean(config, "do_lower_case") ?? true;
+        bool stripAccents = OptionalBoolean(config, "strip_accents") ?? lowerCase;
 
         using var stream = File.OpenRead(vocabPath);
-        return BertTokenizer.Create(stream, new BertOptions { LowerCaseBeforeTokenization = lowerCase });
+        return BertTokenizer.Create(stream, new BertOptions { LowerCaseBeforeTokenization = lowerCase, RemoveNonSpacingMarks = stripAccents });
     }
+
+    // A JSON true or false; null when the property is missing or null.
+    private static bool? OptionalBoolean(JsonElement element, string name)
+        => element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value)
+            && value.ValueKind is JsonValueKind.True or JsonValueKind.False
+                ? value.ValueKind == JsonValueKind.True
+                : null;
 
     private static Tokenizer LoadSentencePieceFromDirectory(string directory, string tokenizerClass)
     {
@@ -460,13 +470,13 @@ internal static class TokenizerFactory
         foreach (var entry in model.GetProperty("vocab").EnumerateObject().OrderBy(e => e.Value.GetInt32()))
             vocab.Append(entry.Name).Append('\n');
 
-        var lowerCase = !root.TryGetProperty("normalizer", out var normalizer)
-            || normalizer.ValueKind != JsonValueKind.Object
-            || !normalizer.TryGetProperty("lowercase", out var lc)
-            || lc.GetBoolean();
+        // As the BertNormalizer of tokenizers: strip_accents null strips them when lower-casing.
+        var normalizer = root.TryGetProperty("normalizer", out var n) ? n : default;
+        bool lowerCase = OptionalBoolean(normalizer, "lowercase") ?? true;
+        bool stripAccents = OptionalBoolean(normalizer, "strip_accents") ?? lowerCase;
 
         using var stream = new MemoryStream(Encoding.UTF8.GetBytes(vocab.ToString()));
-        return BertTokenizer.Create(stream, new BertOptions { LowerCaseBeforeTokenization = lowerCase });
+        return BertTokenizer.Create(stream, new BertOptions { LowerCaseBeforeTokenization = lowerCase, RemoveNonSpacingMarks = stripAccents });
     }
 
     private static Tokenizer LoadFromVocabFile(string path)
@@ -478,7 +488,8 @@ internal static class TokenizerFactory
         using var stream = File.OpenRead(path);
         return ext switch
         {
-            ".txt" => BertTokenizer.Create(stream),
+            // The defaults of the BertTokenizer of transformers: lower-cased, with the accents stripped.
+            ".txt" => BertTokenizer.Create(stream, new BertOptions { LowerCaseBeforeTokenization = true, RemoveNonSpacingMarks = true }),
             // Without the beginning-of-sentence token: the pair tokenizer adds the special tokens itself.
             ".model" => SentencePieceTokenizer.Create(stream, addBeginningOfSentence: false, addEndOfSentence: false),
             _ => throw new NotSupportedException(
