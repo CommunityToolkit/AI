@@ -8,11 +8,18 @@ namespace CommunityToolkit.DataRetrieval.UnitTests.Utils;
 
 /// <summary>
 /// A <see cref="SearchMapCollection"/> with hybrid search: it returns the results configured with
-/// <see cref="MapHybrid"/>, applies the filter, and records the keywords it receives.
+/// <see cref="MapHybrid"/>, applies the filter, and records the keywords it receives. Like the collections
+/// of Chroma and Milvus without a full-text indexed property, it can implement the interface and not offer it.
 /// </summary>
 public sealed class HybridSearchMapCollection : SearchMapCollection, IKeywordHybridSearchable<Doc>
 {
     private readonly Dictionary<string, List<VectorSearchResult<Doc>>> _hybridResults = [];
+
+    /// <summary>Gets or sets a value indicating whether <see cref="GetService"/> offers the hybrid search.</summary>
+    public bool OffersHybridSearch { get; set; } = true;
+
+    public override object? GetService(Type serviceType, object? serviceKey = null)
+        => serviceType == typeof(IKeywordHybridSearchable<Doc>) && serviceKey is null && OffersHybridSearch ? this : null;
 
     public List<(string Value, ICollection<string> Keywords, int Top)> HybridSearches { get; } = [];
 

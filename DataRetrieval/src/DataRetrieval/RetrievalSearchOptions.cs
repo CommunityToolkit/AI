@@ -23,11 +23,12 @@ public sealed class RetrievalSearchOptions<TRecord>
 
     /// <summary>
     /// Gets or sets a value indicating whether the search combines keywords and vectors when the
-    /// collection implements <see cref="IKeywordHybridSearchable{TRecord}"/>.
+    /// collection offers <see cref="IKeywordHybridSearchable{TRecord}"/> through its <c>GetService</c>.
     /// </summary>
     /// <remarks>
     /// The keywords come from <see cref="KeywordSelector"/>. A collection without hybrid search is
-    /// searched by vector only.
+    /// searched by vector only, as are the collections of Chroma and Milvus without a full-text indexed
+    /// property, which implement the interface but don't offer it.
     /// </remarks>
     public bool UseHybridSearch { get; set; }
 
