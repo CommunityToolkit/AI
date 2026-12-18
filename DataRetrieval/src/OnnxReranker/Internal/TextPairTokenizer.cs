@@ -92,10 +92,24 @@ internal sealed class TextPairTokenizer
         var encodedA = _tokenizer.EncodeToTokens(textA, out _);
         var encodedB = _tokenizer.EncodeToTokens(textB, out _);
 
+        // When the pair is too long, take tokens away from the end of the longer text, one at a
+        // time, like the "longest_first" truncation of Hugging Face: the separators stay, and a
+        // long query does not push the passage out.
+        int budget = Math.Max(0, _maxTokenLength - (_doubleSeparator ? 4 : 3));
+        int lengthA = encodedA.Count;
+        int lengthB = encodedB.Count;
+        while (lengthA + lengthB > budget)
+        {
+            if (lengthA > lengthB)
+                lengthA--;
+            else
+                lengthB--;
+        }
+
         var combined = new List<int>(_maxTokenLength);
         combined.Add(_bosTokenId);
 
-        for (int j = 0; j < encodedA.Count; j++)
+        for (int j = 0; j < lengthA; j++)
             combined.Add(encodedA[j].Id);
 
         combined.Add(_sepTokenId);
@@ -105,19 +119,18 @@ internal sealed class TextPairTokenizer
 
         int firstSepIdx = combined.Count - 1;
 
-        for (int j = 0; j < encodedB.Count; j++)
+        for (int j = 0; j < lengthB; j++)
             combined.Add(encodedB[j].Id);
 
         combined.Add(_sepTokenId);
-
-        if (combined.Count > _maxTokenLength)
-            combined.RemoveRange(_maxTokenLength, combined.Count - _maxTokenLength);
 
         for (int s = 0; s < combined.Count; s++)
         {
             tokenIds[s] = combined[s];
             attentionMask[s] = 1;
-            tokenTypeIds[s] = s <= firstSepIdx ? 0 : 1;
+
+            // Models with a double separator (RoBERTa, XLM-RoBERTa) have a single segment.
+            tokenTypeIds[s] = _doubleSeparator || s <= firstSepIdx ? 0 : 1;
         }
     }
 }
