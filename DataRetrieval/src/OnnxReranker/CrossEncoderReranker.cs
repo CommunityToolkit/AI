@@ -39,6 +39,8 @@ public class CrossEncoderReranker : RetrievalResultProcessor, IReranker, IDispos
             throw new ArgumentException("ModelPath is required.", nameof(options));
         if (string.IsNullOrWhiteSpace(options.TokenizerPath))
             throw new ArgumentException("TokenizerPath is required.", nameof(options));
+        if (options.BatchSize < 1)
+            throw new ArgumentException("BatchSize must be at least 1.", nameof(options));
     }
 
     /// <inheritdoc/>
@@ -92,14 +94,18 @@ public class CrossEncoderReranker : RetrievalResultProcessor, IReranker, IDispos
 
     private float[] ScoreDocuments(string query, IList<string> documents)
     {
-        var allScores = new List<float>(documents.Count);
+        var scores = new float[documents.Count];
         int batchSize = _options.BatchSize;
 
-        for (int start = 0; start < documents.Count; start += batchSize)
+        // Like sentence-transformers, longer passages go in the same batches, so that the batches
+        // have less padding. With one pair per batch the order does not matter.
+        int[] order = Enumerable.Range(0, documents.Count).OrderByDescending(i => documents[i].Length).ToArray();
+
+        for (int start = 0; start < order.Length; start += batchSize)
         {
-            int count = Math.Min(batchSize, documents.Count - start);
+            int count = Math.Min(batchSize, order.Length - start);
             var batchQueries = Enumerable.Repeat(query, count).ToList();
-            var batchDocs = documents.Skip(start).Take(count).ToList();
+            var batchDocs = order.Skip(start).Take(count).Select(i => documents[i]).ToList();
 
             var tokenized = _pairTokenizer!.TokenizePairs(batchQueries, batchDocs);
             var rawOutputs = _session!.Score(tokenized);
@@ -107,11 +113,11 @@ public class CrossEncoderReranker : RetrievalResultProcessor, IReranker, IDispos
             for (int i = 0; i < rawOutputs.Length; i++)
             {
                 float logit = rawOutputs[i][0];
-                allScores.Add(Sigmoid(logit));
+                scores[order[start + i]] = Sigmoid(logit);
             }
         }
 
-        return [.. allScores];
+        return scores;
     }
 
     private void EnsureInitialized()

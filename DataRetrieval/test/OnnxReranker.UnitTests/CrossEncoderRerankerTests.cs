@@ -8,8 +8,8 @@ public class CrossEncoderRerankerTests(RerankerModel model)
     private const string Query = "How do I reset my password?";
     private const string Answer = "To reset your password, open Settings, choose Security and select Reset password.";
 
-    private CrossEncoderReranker CreateReranker()
-        => new(new CrossEncoderRerankerOptions { ModelPath = model.ModelPath, TokenizerPath = model.TokenizerPath });
+    private CrossEncoderReranker CreateReranker(int batchSize = 1)
+        => new(new CrossEncoderRerankerOptions { ModelPath = model.ModelPath, TokenizerPath = model.TokenizerPath, BatchSize = batchSize });
 
     private static List<RetrievalChunk> Chunks() =>
     [
@@ -50,5 +50,24 @@ public class CrossEncoderRerankerTests(RerankerModel model)
         Assert.Equal([0.9, 0.5, 0.7], chunks.Select(c => c.Score));
         Assert.All(reranked, c => Assert.InRange(c.RerankScore!.Value, 0, 1));
         Assert.Equal(reranked.Select(c => c.RerankScore).OrderByDescending(score => score), reranked.Select(c => c.RerankScore));
+    }
+
+    [Theory]
+    [InlineData(2)]
+    [InlineData(3)]
+    public async Task GivesEachPassageItsOwnScoreInBatches(int batchSize)
+    {
+        using var reranker = CreateReranker(batchSize);
+
+        var reranked = await reranker.RerankAsync(Query, Chunks());
+
+        Assert.Equal(Answer, reranked[0].Content);
+        Assert.All(reranked, c => Assert.InRange(c.RerankScore!.Value, 0, 1));
+    }
+
+    [Fact]
+    public void RequiresABatchSizeOfAtLeastOne()
+    {
+        Assert.Throws<ArgumentException>(() => CreateReranker(batchSize: 0));
     }
 }
