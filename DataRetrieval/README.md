@@ -99,6 +99,9 @@ using var reranker = new CrossEncoderReranker(new CrossEncoderRerankerOptions
 
 - The package references `Microsoft.ML.OnnxRuntime.Managed`. The application references the native
   runtime it wants, for example `Microsoft.ML.OnnxRuntime` for the CPU.
+- On .NET Framework, build the application for x64: with AnyCPU, the native runtime of
+  `Microsoft.ML.OnnxRuntime` is not copied next to it, and Windows can load the older
+  `onnxruntime.dll` of its System32 folder instead.
 - `TokenizerPath` is the folder of the model, with a `tokenizer_config.json`, or a vocabulary file.
   BERT (WordPiece), SentencePiece, byte-level BPE and `tokenizer.json` files are read.
 - A pair longer than `MaxTokenLength` (512) loses tokens from its longer text first; the separators

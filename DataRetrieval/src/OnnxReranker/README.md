@@ -24,6 +24,9 @@ using var reranker = new CrossEncoderReranker(new CrossEncoderRerankerOptions
 IReadOnlyList<RetrievalChunk> reranked = await reranker.RerankAsync("How do I reset my password?", chunks);
 ```
 
+- On .NET Framework, build the application for x64: with AnyCPU, the native runtime of
+  `Microsoft.ML.OnnxRuntime` is not copied next to it, and Windows can load the older
+  `onnxruntime.dll` of its System32 folder instead.
 - The score of the cross-encoder goes in `RetrievalChunk.RerankScore`; `RetrievalChunk.Score` keeps
   the score of the search.
 - `TokenizerPath` is the folder of the model, with a `tokenizer_config.json`, or a vocabulary file.
