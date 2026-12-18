@@ -2,6 +2,7 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.VectorData;
@@ -54,11 +55,21 @@ public sealed class VectorStoreRetriever<TKey, TRecord> : IRetriever
     }
 
     /// <inheritdoc/>
-    public Task<RetrievalResults> RetrieveAsync(
+    /// <remarks>
+    /// The pipeline searches <paramref name="top"/> results for each variant of the query. After the result
+    /// processors, the first <paramref name="top"/> results are returned.
+    /// </remarks>
+    public async Task<RetrievalResults> RetrieveAsync(
         string query,
         int top = 5,
         CancellationToken cancellationToken = default)
     {
-        return _pipeline.ProcessAsync(_collection, query, top, _contentSelector, _searchOptions, cancellationToken);
+        var results = await _pipeline.ProcessAsync(_collection, query, top, _contentSelector, _searchOptions, cancellationToken).ConfigureAwait(false);
+        if (results.Chunks.Count > top)
+        {
+            results.Chunks = results.Chunks.Take(top).ToList();
+        }
+
+        return results;
     }
 }

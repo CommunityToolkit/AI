@@ -229,6 +229,22 @@ public class RetrievalPipelineTests
         Assert.Equal(["a", "b"], results.Chunks.Select(c => c.Content));
     }
 
+    [Fact]
+    public async Task AsRetriever_ReturnsAtMostTopAfterFusingTheVariants()
+    {
+        // The pipeline searches top results for each variant; IRetriever returns top results in all.
+        var collection = new SearchMapCollection()
+            .Map("q", Doc.Of("a"), Doc.Of("b"))
+            .Map("another query", Doc.Of("c"), Doc.Of("d"));
+        using var pipeline = new RetrievalPipeline();
+        pipeline.QueryProcessors.Add(new AddVariant("another query"));
+
+        IRetriever retriever = pipeline.AsRetriever(collection, Text);
+        var results = await retriever.RetrieveAsync("q", top: 2);
+
+        Assert.Equal(["a", "c"], results.Chunks.Select(c => c.Content));
+    }
+
     private sealed class AddVariant(string variant, List<string>? calls = null) : RetrievalQueryProcessor
     {
         public override Task<RetrievalQuery> ProcessAsync(RetrievalQuery query, CancellationToken cancellationToken = default)
