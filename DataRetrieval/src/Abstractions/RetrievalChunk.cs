@@ -32,6 +32,17 @@ public sealed class RetrievalChunk
     public double Score { get; set; }
 
     /// <summary>
+    /// Gets or sets the score that a re-ranker gave to this chunk, or <see langword="null"/> when no
+    /// re-ranker scored it.
+    /// </summary>
+    /// <remarks>
+    /// It is kept apart from <see cref="Score"/>, the score of the search, so that a pipeline can use
+    /// both: for example, it can fuse the order of the search with the order of the re-ranker instead
+    /// of replacing one with the other.
+    /// </remarks>
+    public double? RerankScore { get; set; }
+
+    /// <summary>
     /// Gets the underlying record data as key-value pairs.
     /// </summary>
     /// <remarks>

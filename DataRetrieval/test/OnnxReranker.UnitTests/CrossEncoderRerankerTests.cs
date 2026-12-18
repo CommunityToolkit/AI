@@ -33,9 +33,22 @@ public class CrossEncoderRerankerTests(RerankerModel model)
     {
         using var reranker = CreateReranker();
 
-        var alone = (await reranker.RerankAsync(Query, [new RetrievalChunk(Answer, 0.5)]))[0].Score;
-        var withOthers = (await reranker.RerankAsync(Query, Chunks())).Single(c => c.Content == Answer).Score;
+        var alone = (await reranker.RerankAsync(Query, [new RetrievalChunk(Answer, 0.5)]))[0].RerankScore;
+        var withOthers = (await reranker.RerankAsync(Query, Chunks())).Single(c => c.Content == Answer).RerankScore;
 
         Assert.Equal(alone, withOthers);
+    }
+
+    [Fact]
+    public async Task KeepsTheSearchScoreAndSetsTheRerankScore()
+    {
+        using var reranker = CreateReranker();
+        var chunks = Chunks();
+
+        var reranked = await reranker.RerankAsync(Query, chunks);
+
+        Assert.Equal([0.9, 0.5, 0.7], chunks.Select(c => c.Score));
+        Assert.All(reranked, c => Assert.InRange(c.RerankScore!.Value, 0, 1));
+        Assert.Equal(reranked.Select(c => c.RerankScore).OrderDescending(), reranked.Select(c => c.RerankScore));
     }
 }

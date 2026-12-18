@@ -80,10 +80,10 @@ public class CrossEncoderReranker : RetrievalResultProcessor, IReranker, IDispos
             var reranked = chunks
                 .Select((chunk, i) =>
                 {
-                    chunk.Score = scores[i];
+                    chunk.RerankScore = scores[i];
                     return chunk;
                 })
-                .OrderByDescending(c => c.Score)
+                .OrderByDescending(c => c.RerankScore)
                 .ToList();
 
             return (IReadOnlyList<RetrievalChunk>)reranked;

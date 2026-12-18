@@ -23,6 +23,9 @@ public interface IReranker
     /// <param name="query">The search query.</param>
     /// <param name="chunks">The chunks to re-rank.</param>
     /// <param name="cancellationToken">The token to monitor for cancellation requests.</param>
-    /// <returns>The re-ranked chunks, ordered by relevance (highest first).</returns>
+    /// <returns>
+    /// The re-ranked chunks, ordered by relevance (highest first). Each chunk has its
+    /// <see cref="RetrievalChunk.RerankScore"/> set, and its <see cref="RetrievalChunk.Score"/> left as it is.
+    /// </returns>
     Task<IReadOnlyList<RetrievalChunk>> RerankAsync(string query, IReadOnlyList<RetrievalChunk> chunks, CancellationToken cancellationToken = default);
 }
