@@ -75,9 +75,33 @@ public class SentencePieceTokenizerTests(TokenizerFiles files)
         Assert.Equal(new long[] { 1, 5365, 447, 2, 5365, 2 }, batch.TokenIds[0]);
     }
 
+    [Theory]
+    [InlineData("and tabs ", "a\n", new long[] { 0, 136, 20928, 7, 6, 2, 2, 10, 6, 2 })]
+    [InlineData("a <s> b ", " ", new long[] { 0, 10, 6, 0, 876, 6, 2, 2, 6, 2 })]
+    public void KeepsTheSpaceAtTheEndOfAnXlmRobertaText(string query, string passage, long[] ids)
+    {
+        // As Hugging Face tokenizers: the Metaspace pre-tokenizer gives a text, or a part of it before an added
+        // token, that ends with white space a last "▁" (6).
+        Assert.Equal(ids, PairTokenizer(files.XlmRoberta).TokenizePairs([query], [passage]).TokenIds[0]);
+    }
+
+    [Fact]
+    public void DropsTheSpaceAtTheEndOfADebertaText()
+    {
+        // DeBERTa-v3 splits on white space before Metaspace: a space at the end gives no token.
+        var batch = PairTokenizer(files.Deberta).TokenizePairs(["Hello world "], ["Hello\n"]);
+
+        Assert.Equal(new long[] { 1, 5365, 447, 2, 5365, 2 }, batch.TokenIds[0]);
+    }
+
+    // The pair tokenizer as CrossEncoderReranker makes it.
     private static TextPairTokenizer PairTokenizer(string folder)
     {
         var (bos, sep, doubleSeparator) = TokenizerFactory.DiscoverSpecialTokens(folder);
-        return new TextPairTokenizer(TokenizerFactory.LoadTokenizer(folder), 64, bos!.Value, sep!.Value, doubleSeparator);
+        return new TextPairTokenizer(
+            TokenizerFactory.LoadTokenizer(folder), 64, bos!.Value, sep!.Value, doubleSeparator,
+            TokenizerFactory.DiscoverNormalization(folder),
+            TokenizerFactory.DiscoverAddedTokens(folder),
+            TokenizerFactory.DiscoverTrailingSpaceToken(folder));
     }
 }

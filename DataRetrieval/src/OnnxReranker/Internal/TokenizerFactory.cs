@@ -257,6 +257,87 @@ internal static class TokenizerFactory
         return [];
     }
 
+    /// <summary>
+    /// The id of the token that the Metaspace pre-tokenizer of tokenizer.json gives a text that ends with white
+    /// space, "▁" for XLM-RoBERTa: Hugging Face tokenizers keeps it, the SentencePiece tokenizer of
+    /// Microsoft.ML.Tokenizers does not. Null without Metaspace, when white space is split off before it, or when
+    /// the normalizer strips the end of the text, as the one of DeBERTa-v3.
+    /// </summary>
+    public static int? DiscoverTrailingSpaceToken(string tokenizerPath)
+    {
+        var directory = Directory.Exists(tokenizerPath) ? tokenizerPath : Path.GetDirectoryName(tokenizerPath) ?? string.Empty;
+        var path = Path.Combine(directory, "tokenizer.json");
+        if (!File.Exists(path))
+            return null;
+
+        using var doc = JsonDocument.Parse(File.ReadAllText(path));
+        var root = doc.RootElement;
+        if (!root.TryGetProperty("pre_tokenizer", out var preTokenizer) || FindMetaspace(preTokenizer) is not { } metaspace)
+            return null;
+
+        if (root.TryGetProperty("normalizer", out var normalizer) && StripsTheEnd(normalizer))
+            return null;
+
+        var replacement = metaspace.TryGetProperty("replacement", out var r) && r.GetString() is { Length: > 0 } text ? text : "\u2581";
+        return VocabularyId(root, replacement);
+    }
+
+    // Metaspace alone, or in a Sequence without a white space split before it.
+    private static JsonElement? FindMetaspace(JsonElement preTokenizer)
+    {
+        var type = preTokenizer.ValueKind == JsonValueKind.Object && preTokenizer.TryGetProperty("type", out var t) ? t.GetString() : null;
+        if (type == "Metaspace")
+            return preTokenizer;
+
+        if (type == "Sequence" && preTokenizer.TryGetProperty("pretokenizers", out var items))
+        {
+            foreach (var item in items.EnumerateArray())
+            {
+                var itemType = item.TryGetProperty("type", out var it) ? it.GetString() : null;
+                if (itemType is "WhitespaceSplit" or "Whitespace")
+                    return null;
+                if (itemType == "Metaspace")
+                    return item;
+            }
+        }
+
+        return null;
+    }
+
+    // A Strip normalizer that removes the white space at the end, alone or in a Sequence.
+    private static bool StripsTheEnd(JsonElement normalizer)
+    {
+        var type = normalizer.ValueKind == JsonValueKind.Object && normalizer.TryGetProperty("type", out var t) ? t.GetString() : null;
+        if (type == "Strip")
+            return OptionalBoolean(normalizer, "strip_right") ?? true;
+
+        return type == "Sequence" && normalizer.TryGetProperty("normalizers", out var items)
+            && items.EnumerateArray().Any(StripsTheEnd);
+    }
+
+    // The id of a token of the vocabulary of the model: its place in a Unigram vocabulary, or its value in a map.
+    private static int? VocabularyId(JsonElement tokenizerJson, string token)
+    {
+        if (!tokenizerJson.TryGetProperty("model", out var model) || !model.TryGetProperty("vocab", out var vocab))
+            return null;
+
+        if (vocab.ValueKind == JsonValueKind.Object)
+            return vocab.TryGetProperty(token, out var id) ? id.GetInt32() : null;
+
+        if (vocab.ValueKind == JsonValueKind.Array)
+        {
+            int index = 0;
+            foreach (var entry in vocab.EnumerateArray())
+            {
+                if (entry.ValueKind == JsonValueKind.Array && entry[0].GetString() == token)
+                    return index;
+                index++;
+            }
+        }
+
+        return null;
+    }
+
     private static AddedToken? ReadAddedToken(JsonElement token, int id)
         => token.ValueKind == JsonValueKind.Object && token.TryGetProperty("content", out var content) && content.GetString() is { Length: > 0 } text
             ? new AddedToken(text, id, OptionalBoolean(token, "lstrip") ?? false, OptionalBoolean(token, "rstrip") ?? false, OptionalBoolean(token, "single_word") ?? false)
