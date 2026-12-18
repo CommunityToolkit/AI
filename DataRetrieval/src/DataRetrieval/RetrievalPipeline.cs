@@ -226,14 +226,18 @@ public sealed class RetrievalPipeline : IDisposable
     /// Deduplicates chunks using Reciprocal Rank Fusion across multiple query variants.
     /// </summary>
     /// <remarks>
-    /// The rank of a chunk is its position in the results of its own variant, starting at 1.
+    /// The rank of a chunk is its position in the results of its own variant, starting at 1. A variant ranks a
+    /// content once: a repetition in its results adds nothing to the first.
     /// </remarks>
     private static List<RetrievalChunk> DeduplicateWithRrf(List<List<RetrievalChunk>> chunksPerVariant)
     {
         const int RrfK = 60;
 
         var grouped = chunksPerVariant
-            .SelectMany(variantChunks => variantChunks.Select((chunk, index) => (Chunk: chunk, Rank: index + 1)))
+            .SelectMany(variantChunks => variantChunks
+                .Select((chunk, index) => (Chunk: chunk, Rank: index + 1))
+                .GroupBy(c => c.Chunk.Content)
+                .Select(g => g.First()))
             .GroupBy(c => c.Chunk.Content)
             .Select(g => new
             {

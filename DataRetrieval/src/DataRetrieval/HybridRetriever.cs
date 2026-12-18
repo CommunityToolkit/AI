@@ -93,10 +93,16 @@ public sealed class HybridRetriever : IRetriever
         {
             var list = lists[l];
             double weight = _weights?[l] ?? 1.0;
+            var keysOfList = new HashSet<string>();
             for (int i = 0; i < list.Chunks.Count; i++)
             {
                 var chunk = list.Chunks[i];
                 string key = KeySelector(chunk);
+
+                // A retriever ranks a chunk once: a repetition in its results adds nothing to the first.
+                if (!keysOfList.Add(key))
+                    continue;
+
                 double score = weight / (FusionK + i + 1);
                 fused[key] = fused.TryGetValue(key, out var seen)
                     ? (seen.Chunk, seen.Score + score, seen.FirstSeen)

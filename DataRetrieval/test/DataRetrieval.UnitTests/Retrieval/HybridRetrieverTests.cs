@@ -20,6 +20,18 @@ public class HybridRetrieverTests
     }
 
     [Fact]
+    public async Task CountsAKeyOnceInTheResultsOfARetriever()
+    {
+        // "b" twice in the same results: once at rank 2, 1/62, behind "a" at 1/61.
+        var retriever = new HybridRetriever(new FixedRetriever("a", "b", "b"));
+
+        var results = await retriever.RetrieveAsync("q", top: 3);
+
+        Assert.Equal(["a", "b"], results.Chunks.Select(c => c.Content));
+        Assert.Equal(1.0 / 62, results.Chunks[1].Score, 12);
+    }
+
+    [Fact]
     public async Task AsksEachRetrieverForTheCandidatesAndReturnsTop()
     {
         var keywords = new FixedRetriever("a", "b", "c", "d");

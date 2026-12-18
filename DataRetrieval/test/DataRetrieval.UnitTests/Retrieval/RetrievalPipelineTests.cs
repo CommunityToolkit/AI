@@ -118,6 +118,22 @@ public class RetrievalPipelineTests
     }
 
     [Fact]
+    public async Task FusesAContentRepeatedInAVariantOnce()
+    {
+        // "b" twice in the results of the first variant counts once, at rank 2: behind "a" and "c" at 1/61.
+        var collection = new SearchMapCollection()
+            .Map("q", Doc.Of("a"), Doc.Of("b", source: "first"), Doc.Of("b", source: "second"))
+            .Map("q1", Doc.Of("c"));
+        using var pipeline = new RetrievalPipeline();
+        pipeline.QueryProcessors.Add(new AddVariant("q1"));
+
+        var results = await pipeline.ProcessAsync(collection, "q", top: 3, contentSelector: Text);
+
+        Assert.Equal(["a", "c", "b"], results.Chunks.Select(c => c.Content));
+        Assert.Equal(1.0 / 62, results.Chunks[2].Score, 12);
+    }
+
+    [Fact]
     public async Task TracesTheQueryTheTopAndTheCounts()
     {
         var collection = new SearchMapCollection()
