@@ -207,6 +207,26 @@ public class SelfRagOrchestratorTests
             () => new SelfRagOrchestrator(client).GenerateAsync(collection, "query", r => (string)r["content"]!));
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    public async Task GenerateAsync_ServiceJsonError_Throws(int failingCall)
+    {
+        // A JsonException of the service in the retrieval decision (call 1) or in the critique (call 3) is not an
+        // unreadable answer of the model.
+        int call = 0;
+        using var client = new TestChatClient
+        {
+            GetResponseAsyncCallback = (_, _, _) => ++call == failingCall
+                ? throw new System.Text.Json.JsonException("invalid envelope")
+                : Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, call == 1 ? """{"needsRetrieval": true}""" : "an answer"))),
+        };
+        var collection = new SearchMapCollection().Map("q", Doc.Of("passage"));
+
+        await Assert.ThrowsAsync<System.Text.Json.JsonException>(
+            () => new SelfRagOrchestrator(client).GenerateAsync(collection, "q", d => d.Text));
+    }
+
     [Fact]
     public async Task GenerateAsync_UnreadableDecision_Retrieves()
     {

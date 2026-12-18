@@ -52,6 +52,16 @@ public class AdaptiveRouterTests
     }
 
     [Fact]
+    public async Task ProcessAsync_ServiceJsonError_Throws()
+    {
+        // A JsonException of the service, such as an unreadable response envelope, is not an unreadable answer of the model.
+        using var client = TestChatClient.WithException(new System.Text.Json.JsonException("invalid envelope"));
+        var router = new AdaptiveRouter(client);
+
+        await Assert.ThrowsAsync<System.Text.Json.JsonException>(() => router.ProcessAsync(new RetrievalQuery("test query")));
+    }
+
+    [Fact]
     public async Task ProcessAsync_UnreadableAnswer_DefaultsToVector()
     {
         using var client = TestChatClient.WithJsonResponse("not valid json");

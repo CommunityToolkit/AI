@@ -105,6 +105,17 @@ public class LlmRerankerTests
     }
 
     [Fact]
+    public async Task ProcessAsync_ServiceJsonError_Throws()
+    {
+        // A JsonException of the service, such as an unreadable response envelope, is not an unreadable answer of the model.
+        using var client = TestChatClient.WithException(new System.Text.Json.JsonException("invalid envelope"));
+        var reranker = new LlmReranker(client);
+        var (results, query) = CreateResults("A", "B", "C");
+
+        await Assert.ThrowsAsync<System.Text.Json.JsonException>(() => reranker.ProcessAsync(results, query));
+    }
+
+    [Fact]
     public async Task ProcessAsync_SetsRerankedMetadata()
     {
         using var client = TestChatClient.WithJsonResponse("""{"rankedIndices": [1, 2, 3]}""");

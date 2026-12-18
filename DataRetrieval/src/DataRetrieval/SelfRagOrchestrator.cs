@@ -121,10 +121,12 @@ public class SelfRagOrchestrator
             $"Query: \"{query}\"\n\n" +
             "Return ONLY valid JSON: {\"needsRetrieval\": true, \"reasoning\": \"one sentence\"}";
 
+        var response = await _chatClient.GetResponseAsync(prompt,
+            new ChatOptions { MaxOutputTokens = 200, ResponseFormat = ChatResponseFormat.Json }, ct);
+
+        // Only the answer of the model is read here: an error of the service goes to the caller.
         try
         {
-            var response = await _chatClient.GetResponseAsync(prompt,
-                new ChatOptions { MaxOutputTokens = 200, ResponseFormat = ChatResponseFormat.Json }, ct);
             var result = JsonSerializer.Deserialize<RetrievalDecisionResponse>(
                 response.Text ?? "{}", JsonDefaults.Options);
             return (result?.NeedsRetrieval ?? true, result?.Reasoning ?? "");
@@ -183,10 +185,12 @@ public class SelfRagOrchestrator
             "Dimensions:\n- relevance: Does it address the question?\n- faithfulness: Is it supported by the passages?\n\n" +
             "Return ONLY valid JSON: {\"relevance\": 4, \"faithfulness\": 5, \"critique\": \"summary\"}";
 
+        var response = await _chatClient.GetResponseAsync(prompt,
+            new ChatOptions { MaxOutputTokens = 200, ResponseFormat = ChatResponseFormat.Json }, ct);
+
+        // Only the answer of the model is read here: an error of the service goes to the caller.
         try
         {
-            var response = await _chatClient.GetResponseAsync(prompt,
-                new ChatOptions { MaxOutputTokens = 200, ResponseFormat = ChatResponseFormat.Json }, ct);
             var result = JsonSerializer.Deserialize<CritiqueResponse>(
                 response.Text ?? "{}", JsonDefaults.Options);
 

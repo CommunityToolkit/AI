@@ -156,15 +156,16 @@ public class SpeculativeRagOrchestrator
             "\n\nEvaluate which draft is most accurate and complete. " +
             "Return ONLY valid JSON: {\"bestDraftIndex\": 1, \"confidence\": 0.85, \"reasoning\": \"one sentence\"}";
 
+        var response = await _verifierClient.GetResponseAsync(prompt,
+            new ChatOptions
+            {
+                MaxOutputTokens = VerifyMaxTokens,
+                ResponseFormat = ChatResponseFormat.Json
+            }, ct);
+
+        // Only the answer of the model is read here: an error of the service goes to the caller.
         try
         {
-            var response = await _verifierClient.GetResponseAsync(prompt,
-                new ChatOptions
-                {
-                    MaxOutputTokens = VerifyMaxTokens,
-                    ResponseFormat = ChatResponseFormat.Json
-                }, ct);
-
             return JsonSerializer.Deserialize<VerificationResponse>(
                 response.Text ?? "{}", JsonDefaults.Options) ?? new VerificationResponse();
         }

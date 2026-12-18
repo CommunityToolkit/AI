@@ -65,6 +65,16 @@ public class MultiQueryExpanderTests
     }
 
     [Fact]
+    public async Task ProcessAsync_ServiceJsonError_Throws()
+    {
+        // A JsonException of the service, such as an unreadable response envelope, is not an unreadable answer of the model.
+        using var client = TestChatClient.WithException(new System.Text.Json.JsonException("invalid envelope"));
+        var expander = new MultiQueryExpander(client);
+
+        await Assert.ThrowsAsync<System.Text.Json.JsonException>(() => expander.ProcessAsync(new RetrievalQuery("my question")));
+    }
+
+    [Fact]
     public async Task ProcessAsync_UnreadableAnswer_ReturnsOriginalOnly()
     {
         using var client = TestChatClient.WithJsonResponse("not valid json");

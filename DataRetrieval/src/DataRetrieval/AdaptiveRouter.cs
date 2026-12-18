@@ -46,16 +46,17 @@ public class AdaptiveRouter : RetrievalQueryProcessor
             Return ONLY valid JSON: {"paradigm": "vector", "reasoning": "one sentence"}
             """;
 
+        var response = await _chatClient.GetResponseAsync(prompt,
+            new ChatOptions
+            {
+                MaxOutputTokens = 100,
+                ResponseFormat = ChatResponseFormat.Json
+            }, cancellationToken);
+
+        // Only the answer of the model is read here: an error of the service goes to the caller.
         string paradigm;
         try
         {
-            var response = await _chatClient.GetResponseAsync(prompt,
-                new ChatOptions
-                {
-                    MaxOutputTokens = 100,
-                    ResponseFormat = ChatResponseFormat.Json
-                }, cancellationToken);
-
             var result = JsonSerializer.Deserialize<RouterResponse>(
                 response.Text ?? "{}", JsonDefaults.Options);
 

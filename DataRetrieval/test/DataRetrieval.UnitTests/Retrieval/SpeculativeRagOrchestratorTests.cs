@@ -163,4 +163,16 @@ public class SpeculativeRagOrchestratorTests
         await Assert.ThrowsAsync<InvalidOperationException>(
             () => orchestrator.GenerateAsync(collection, "query", r => (string)r["content"]!));
     }
+
+    [Fact]
+    public async Task GenerateAsync_VerifierServiceJsonError_Throws()
+    {
+        // A JsonException of the service, such as an unreadable response envelope, is not an unreadable answer of the model.
+        using var drafter = TestChatClient.WithJsonResponse("A draft.");
+        using var verifier = TestChatClient.WithException(new System.Text.Json.JsonException("invalid envelope"));
+        var collection = new SearchMapCollection().Map("q", Doc.Of("passage"));
+        var orchestrator = new SpeculativeRagOrchestrator(drafter, verifier) { DraftCount = 2 };
+
+        await Assert.ThrowsAsync<System.Text.Json.JsonException>(() => orchestrator.GenerateAsync(collection, "q", d => d.Text));
+    }
 }
