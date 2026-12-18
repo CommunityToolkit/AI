@@ -113,7 +113,7 @@ public class CrossEncoderReranker : RetrievalResultProcessor, IReranker, IDispos
             for (int i = 0; i < rawOutputs.Length; i++)
             {
                 float logit = rawOutputs[i][0];
-                scores[order[start + i]] = Sigmoid(logit);
+                scores[order[start + i]] = _options.ApplySigmoid ? Sigmoid(logit) : logit;
             }
         }
 

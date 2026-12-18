@@ -108,6 +108,8 @@ using var reranker = new CrossEncoderReranker(new CrossEncoderRerankerOptions
   `onnxruntime.dll` of its System32 folder instead.
 - `TokenizerPath` is the folder of the model, with a `tokenizer_config.json`, or a vocabulary file.
   BERT (WordPiece), SentencePiece, byte-level BPE and `tokenizer.json` files are read.
+- `RerankScore` is a sigmoid of the logit of the model, between 0 and 1; with `ApplySigmoid = false`
+  it is the raw logit of the model.
 - A pair longer than `MaxTokenLength` (512) loses tokens from its longer text first; the separators
   stay.
 - `BatchSize` is 1: with a quantized model, the padding of a batch changes the scores of the shorter

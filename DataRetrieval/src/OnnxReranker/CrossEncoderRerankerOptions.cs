@@ -42,6 +42,16 @@ public sealed class CrossEncoderRerankerOptions
     /// </summary>
     public bool FallbackToCpu { get; set; }
 
+    /// <summary>
+    /// Gets or sets a value indicating whether the logit of the model goes through a sigmoid, so that
+    /// <see cref="RetrievalChunk.RerankScore"/> is between 0 and 1. Default: <see langword="true"/>.
+    /// </summary>
+    /// <remarks>
+    /// With <see langword="false"/> the score is the raw logit, as raw_scores in Hugging Face
+    /// text-embeddings-inference and scale_score = false in Haystack. The order is the same.
+    /// </remarks>
+    public bool ApplySigmoid { get; set; } = true;
+
     /// <summary>Maximum number of results to return after reranking. Default: 5.</summary>
     public int MaxResults { get; set; } = 5;
 

@@ -31,6 +31,8 @@ IReadOnlyList<RetrievalChunk> reranked = await reranker.RerankAsync("How do I re
   the score of the search.
 - `TokenizerPath` is the folder of the model, with a `tokenizer_config.json`, or a vocabulary file.
   BERT (WordPiece), SentencePiece, byte-level BPE and `tokenizer.json` files are read.
+- `RerankScore` is a sigmoid of the logit of the model, between 0 and 1; with `ApplySigmoid = false`
+  it is the raw logit of the model.
 - A pair longer than `MaxTokenLength` (512) loses tokens from its longer text first; the separators stay.
 - `BatchSize` is 1: with a quantized model, the padding of a batch changes the scores of the shorter
   pairs. A larger batch can be faster with a full-precision model on a GPU; the passages are then

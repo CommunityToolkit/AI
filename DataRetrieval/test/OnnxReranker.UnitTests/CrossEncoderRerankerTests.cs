@@ -70,4 +70,26 @@ public class CrossEncoderRerankerTests(RerankerModel model)
     {
         Assert.Throws<ArgumentException>(() => CreateReranker(batchSize: 0));
     }
+
+    [Fact]
+    public async Task GivesTheRawLogitsWithoutTheSigmoid()
+    {
+        using var withSigmoid = CreateReranker();
+        using var raw = new CrossEncoderReranker(new CrossEncoderRerankerOptions
+        {
+            ModelPath = model.ModelPath,
+            TokenizerPath = model.TokenizerPath,
+            ApplySigmoid = false,
+        });
+
+        var probabilities = await withSigmoid.RerankAsync(Query, Chunks());
+        var logits = await raw.RerankAsync(Query, Chunks());
+
+        Assert.Equal(probabilities.Select(c => c.Content), logits.Select(c => c.Content));
+        Assert.Contains(logits, c => c.RerankScore < 0);
+        for (int i = 0; i < logits.Count; i++)
+        {
+            Assert.Equal(probabilities[i].RerankScore!.Value, 1 / (1 + Math.Exp(-logits[i].RerankScore!.Value)), 5);
+        }
+    }
 }
