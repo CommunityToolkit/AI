@@ -14,7 +14,7 @@ namespace CommunityToolkit.DataRetrieval;
 /// Routes between:
 /// <list type="bullet">
 ///   <item>Vector: specific factual queries → standard vector search</item>
-///   <item>TreeTraversal: broad/thematic queries → top-down tree traversal</item>
+///   <item>CollapsedTree: broad/thematic queries → the summaries and the passages of a tree index together</item>
 ///   <item>EntityFiltered: entity-specific queries → vector search with entity metadata filter</item>
 /// </list>
 /// </remarks>
@@ -63,7 +63,7 @@ public class AdaptiveRouter : RetrievalQueryProcessor
             // The categories of the prompt become the paradigms that the pipeline reads.
             paradigm = result?.Paradigm switch
             {
-                "tree" => SearchParadigms.TreeTraversal,
+                "tree" => SearchParadigms.CollapsedTree,
                 "entity" => SearchParadigms.EntityFiltered,
                 _ => SearchParadigms.Vector
             };

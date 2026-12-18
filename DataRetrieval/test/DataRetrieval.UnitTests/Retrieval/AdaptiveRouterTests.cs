@@ -15,7 +15,7 @@ public class AdaptiveRouterTests
 
     [Theory]
     [InlineData("vector", "Vector")]
-    [InlineData("tree", "TreeTraversal")]
+    [InlineData("tree", "CollapsedTree")]
     [InlineData("entity", "EntityFiltered")]
     public async Task ProcessAsync_ValidParadigm_SetsMetadata(string paradigm, string searchParadigm)
     {
