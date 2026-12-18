@@ -85,7 +85,7 @@ public class SpeculativeRagOrchestratorTests
     }
 
     [Fact]
-    public async Task GenerateAsync_VerificationFails_FallsBackToFirstDraft()
+    public async Task GenerateAsync_UnreadableVerification_FallsBackToFirstDraft()
     {
         using var drafter = new TestChatClient
         {
@@ -95,7 +95,7 @@ public class SpeculativeRagOrchestratorTests
                         Microsoft.Extensions.AI.ChatRole.Assistant,
                         "Fallback draft.")))
         };
-        using var verifier = TestChatClient.WithException(new InvalidOperationException("verification failed"));
+        using var verifier = TestChatClient.WithJsonResponse("not valid json");
 
         var collection = new TestVectorStoreCollection();
         collection.AddSearchResult("context", 0.9);
@@ -108,5 +108,18 @@ public class SpeculativeRagOrchestratorTests
         Assert.Equal(1, result.BestDraftIndex);
         Assert.Equal(0.5, result.Confidence);
         Assert.Equal("verification failed", result.VerificationReasoning);
+    }
+
+    [Fact]
+    public async Task GenerateAsync_VerifierServiceError_Throws()
+    {
+        using var drafter = TestChatClient.WithJsonResponse("A draft.");
+        using var verifier = TestChatClient.WithException(new InvalidOperationException("verifier down"));
+        var collection = new TestVectorStoreCollection();
+        collection.AddSearchResult("context", 0.9);
+        var orchestrator = new SpeculativeRagOrchestrator(drafter, verifier) { DraftCount = 2 };
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => orchestrator.GenerateAsync(collection, "query", r => (string)r["content"]!));
     }
 }

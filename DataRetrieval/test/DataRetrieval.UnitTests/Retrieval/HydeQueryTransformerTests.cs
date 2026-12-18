@@ -74,9 +74,18 @@ public class HydeQueryTransformerTests
     }
 
     [Fact]
-    public async Task ProcessAsync_LlmThrows_ReturnsOriginal()
+    public async Task ProcessAsync_ServiceError_Throws()
     {
         using var client = TestChatClient.WithException(new InvalidOperationException("timeout"));
+        var transformer = new HydeQueryTransformer(client);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => transformer.ProcessAsync(new RetrievalQuery("my question")));
+    }
+
+    [Fact]
+    public async Task ProcessAsync_EmptyAnswer_ReturnsOriginal()
+    {
+        using var client = TestChatClient.WithJsonResponse("   ");
         var transformer = new HydeQueryTransformer(client);
         var query = new RetrievalQuery("my question");
 

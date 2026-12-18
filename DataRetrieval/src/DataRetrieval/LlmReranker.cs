@@ -96,7 +96,7 @@ public class LlmReranker : RetrievalResultProcessor
                 response.Text ?? "{}", JsonDefaults.Options);
             return result?.RankedIndices ?? [];
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (JsonException)
         {
             return [];
         }

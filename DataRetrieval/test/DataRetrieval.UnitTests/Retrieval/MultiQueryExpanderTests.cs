@@ -56,9 +56,18 @@ public class MultiQueryExpanderTests
     }
 
     [Fact]
-    public async Task ProcessAsync_LlmThrows_ReturnsOriginalOnly()
+    public async Task ProcessAsync_ServiceError_Throws()
     {
         using var client = TestChatClient.WithException(new InvalidOperationException("fail"));
+        var expander = new MultiQueryExpander(client);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => expander.ProcessAsync(new RetrievalQuery("my question")));
+    }
+
+    [Fact]
+    public async Task ProcessAsync_UnreadableAnswer_ReturnsOriginalOnly()
+    {
+        using var client = TestChatClient.WithJsonResponse("not valid json");
         var expander = new MultiQueryExpander(client);
         var query = new RetrievalQuery("my question");
 

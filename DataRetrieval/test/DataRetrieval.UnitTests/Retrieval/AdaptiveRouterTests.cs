@@ -43,9 +43,18 @@ public class AdaptiveRouterTests
     }
 
     [Fact]
-    public async Task ProcessAsync_LlmThrows_DefaultsToVector()
+    public async Task ProcessAsync_ServiceError_Throws()
     {
         using var client = TestChatClient.WithException(new InvalidOperationException("fail"));
+        var router = new AdaptiveRouter(client);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => router.ProcessAsync(new RetrievalQuery("test query")));
+    }
+
+    [Fact]
+    public async Task ProcessAsync_UnreadableAnswer_DefaultsToVector()
+    {
+        using var client = TestChatClient.WithJsonResponse("not valid json");
         var router = new AdaptiveRouter(client);
         var query = new RetrievalQuery("test query");
 

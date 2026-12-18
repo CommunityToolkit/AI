@@ -58,7 +58,7 @@ public class MultiQueryExpander : RetrievalQueryProcessor
                 .Take(VariantCount)
                 .ToList();
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (JsonException)
         {
             variants = [];
         }

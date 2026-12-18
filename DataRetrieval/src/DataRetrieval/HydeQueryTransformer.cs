@@ -39,17 +39,10 @@ public class HydeQueryTransformer : RetrievalQueryProcessor
             MaxOutputTokens = 250
         };
 
-        string hypothetical;
-        try
-        {
-            var response = await _chatClient.GetResponseAsync(prompt, options, cancellationToken);
-            hypothetical = (response.Text ?? "").Trim();
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            return query;
-        }
+        var response = await _chatClient.GetResponseAsync(prompt, options, cancellationToken);
+        var hypothetical = (response.Text ?? "").Trim();
 
+        // An empty answer keeps the original query; errors of the service reach the caller.
         if (string.IsNullOrWhiteSpace(hypothetical))
             return query;
 

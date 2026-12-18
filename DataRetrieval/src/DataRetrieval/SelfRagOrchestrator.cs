@@ -129,7 +129,7 @@ public class SelfRagOrchestrator
                 response.Text ?? "{}", JsonDefaults.Options);
             return (result?.NeedsRetrieval ?? true, result?.Reasoning ?? "");
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (JsonException)
         {
             return (true, "defaulting to retrieval on failure");
         }
@@ -195,7 +195,7 @@ public class SelfRagOrchestrator
                 Math.Min(Math.Max(result?.Faithfulness ?? 3, 1), 5),
                 result?.Critique ?? "");
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (JsonException)
         {
             return (3, 3, "critique failed");
         }

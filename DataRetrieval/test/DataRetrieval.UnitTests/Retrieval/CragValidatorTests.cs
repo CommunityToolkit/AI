@@ -86,9 +86,19 @@ public class CragValidatorTests
     }
 
     [Fact]
-    public async Task ProcessAsync_LlmThrows_DefaultsToAmbiguous()
+    public async Task ProcessAsync_ServiceError_Throws()
     {
         using var client = TestChatClient.WithException(new InvalidOperationException("fail"));
+        var validator = new CragValidator(client);
+        var (results, query) = CreateResultsWithChunks(3);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => validator.ProcessAsync(results, query));
+    }
+
+    [Fact]
+    public async Task ProcessAsync_UnreadableAnswer_DefaultsToAmbiguous()
+    {
+        using var client = TestChatClient.WithJsonResponse("not valid json");
         var validator = new CragValidator(client);
         var (results, query) = CreateResultsWithChunks(3);
 

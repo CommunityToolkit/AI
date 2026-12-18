@@ -83,16 +83,13 @@ public class LlmRerankerTests
     }
 
     [Fact]
-    public async Task ProcessAsync_FallsBackToTopCandidatesOnException()
+    public async Task ProcessAsync_ServiceError_Throws()
     {
         using var client = TestChatClient.WithException(new InvalidOperationException("LLM down"));
         var reranker = new LlmReranker(client);
         var (results, query) = CreateResults("A", "B", "C");
 
-        var output = await reranker.ProcessAsync(results, query);
-
-        Assert.True(output.Chunks.Count > 0);
-        Assert.Equal("A", output.Chunks[0].Content);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => reranker.ProcessAsync(results, query));
     }
 
     [Fact]

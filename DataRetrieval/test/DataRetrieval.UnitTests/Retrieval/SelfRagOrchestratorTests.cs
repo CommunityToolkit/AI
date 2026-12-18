@@ -170,4 +170,32 @@ public class SelfRagOrchestratorTests
         Assert.Contains("The knowledge base contains the IT policies and how-to guides of Contoso.", decisionPrompt);
         Assert.True(result.NeedsRetrieval);
     }
+
+    [Fact]
+    public async Task GenerateAsync_ServiceError_Throws()
+    {
+        using var client = TestChatClient.WithException(new InvalidOperationException("model down"));
+        var collection = new TestVectorStoreCollection();
+        collection.AddSearchResult("context", 0.9);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => new SelfRagOrchestrator(client).GenerateAsync(collection, "query", r => (string)r["content"]!));
+    }
+
+    [Fact]
+    public async Task GenerateAsync_UnreadableDecision_Retrieves()
+    {
+        var calls = 0;
+        var client = new TestChatClient
+        {
+            GetResponseAsyncCallback = (_, _, _) => Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant,
+                ++calls == 1 ? "not valid json" : "{\"relevance\": 5, \"faithfulness\": 5, \"critique\": \"ok\"}"))),
+        };
+        var collection = new TestVectorStoreCollection();
+        collection.AddSearchResult("context", 0.9);
+
+        var result = await new SelfRagOrchestrator(client).GenerateAsync(collection, "query", r => (string)r["content"]!);
+
+        Assert.True(result.NeedsRetrieval);
+    }
 }
