@@ -156,26 +156,26 @@ public class RetrievalPipelineTests
     }
 
     [Fact]
-    public async Task TracesTheTreeTraversal()
+    public async Task TracesTheCollapsedTree()
     {
         var collection = new SearchMapCollection().Map("q", Doc.Of("leaf"), Doc.Of("summary", level: 1));
         var options = new RetrievalPipelineOptions { ActivitySourceName = "test-" + Guid.NewGuid().ToString("N") };
         using var pipeline = new RetrievalPipeline(options);
-        pipeline.QueryProcessors.Add(new SetMetadata("search_paradigm", "TreeTraversal"));
+        pipeline.QueryProcessors.Add(new SetMetadata("search_paradigm", "CollapsedTree"));
 
         var activity = await Traced(options.ActivitySourceName, () => pipeline.ProcessAsync(collection, "q", top: 2, contentSelector: Text));
 
-        Assert.Equal("TreeTraversal", activity.GetTagItem("rag.search_paradigm"));
+        Assert.Equal("CollapsedTree", activity.GetTagItem("rag.search_paradigm"));
     }
 
     [Fact]
-    public async Task TreeTraversal_SearchesThreeTimesTopAndReturnsAtMostTop()
+    public async Task CollapsedTree_SearchesThreeTimesTopAndReturnsAtMostTop()
     {
         var collection = new SearchMapCollection().Map(
             "q",
             Doc.Of("leaf 1"), Doc.Of("summary", level: 1), Doc.Of("leaf 2"), Doc.Of("leaf 3"), Doc.Of("root", level: 2));
         using var pipeline = new RetrievalPipeline();
-        pipeline.QueryProcessors.Add(new SetMetadata("search_paradigm", "TreeTraversal"));
+        pipeline.QueryProcessors.Add(new SetMetadata("search_paradigm", "CollapsedTree"));
 
         var results = await pipeline.ProcessAsync(collection, "q", top: 2, contentSelector: Text);
 
@@ -184,12 +184,12 @@ public class RetrievalPipelineTests
     }
 
     [Fact]
-    public async Task TreeTraversal_KeepsTheSearchOrderWhenTheScoresAreDistances()
+    public async Task CollapsedTree_KeepsTheSearchOrderWhenTheScoresAreDistances()
     {
         // With a distance function (for example cosine distance), the best result has the lowest score.
         var collection = new SearchMapCollection().MapDistances("q", Doc.Of("best"), Doc.Of("second"), Doc.Of("worst"));
         using var pipeline = new RetrievalPipeline();
-        pipeline.QueryProcessors.Add(new SetMetadata("search_paradigm", "TreeTraversal"));
+        pipeline.QueryProcessors.Add(new SetMetadata("search_paradigm", "CollapsedTree"));
 
         var results = await pipeline.ProcessAsync(collection, "q", top: 2, contentSelector: Text);
 

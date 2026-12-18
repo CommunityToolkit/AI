@@ -107,9 +107,9 @@ public sealed class RetrievalPipeline : IDisposable
 
             // Phase 2: Vector search (paradigm-aware)
             var chunksPerVariant = new List<List<RetrievalChunk>>();
-            bool isTreeTraversal = retrievalQuery.Metadata.TryGetValue(SearchParadigms.Key, out var paradigm)
-                && SearchParadigms.TreeTraversal.Equals(paradigm?.ToString(), StringComparison.OrdinalIgnoreCase);
-            int searchTop = isTreeTraversal ? top * 3 : top;
+            bool isCollapsedTree = retrievalQuery.Metadata.TryGetValue(SearchParadigms.Key, out var paradigm)
+                && SearchParadigms.CollapsedTree.Equals(paradigm?.ToString(), StringComparison.OrdinalIgnoreCase);
+            int searchTop = isCollapsedTree ? top * 3 : top;
 
             // A collection can implement the hybrid search and not offer it, as Chroma and Milvus do without a
             // full-text indexed property: GetService tells.
@@ -170,12 +170,12 @@ public sealed class RetrievalPipeline : IDisposable
                 ? DeduplicateWithRrf(chunksPerVariant)
                 : chunksPerVariant.SelectMany(variantChunks => variantChunks).ToList();
 
-            // Tree traversal: group by level and apply top-down selection
-            if (isTreeTraversal)
+            // Collapsed tree: the summaries and the passages of a tree index, found by the same search
+            if (isCollapsedTree)
             {
                 int resultsPerLevel = retrievalQuery.Metadata.TryGetValue(SearchParadigms.ResultsPerLevelKey, out var rpl) && rpl is int r ? r : 3;
-                allChunks = ApplyTreeTraversal(allChunks, resultsPerLevel, top);
-                rootActivity?.SetTag("rag.search_paradigm", SearchParadigms.TreeTraversal);
+                allChunks = ApplyCollapsedTree(allChunks, resultsPerLevel, top);
+                rootActivity?.SetTag("rag.search_paradigm", SearchParadigms.CollapsedTree);
             }
 
             var results = new RetrievalResults { Chunks = allChunks };
@@ -256,14 +256,17 @@ public sealed class RetrievalPipeline : IDisposable
     }
 
     /// <summary>
-    /// Applies top-down tree traversal: groups chunks by level and returns a
-    /// prioritized mix of leaf chunks with branch/root summaries for context.
+    /// Applies the collapsed-tree search of RAPTOR: the nodes of all the levels of a tree index, found by one
+    /// search, best first, with at most <paramref name="resultsPerLevel"/> summaries of each level, so that the
+    /// summaries leave room for the passages.
     /// </summary>
     /// <remarks>
     /// Expects chunks to have a "Level" or "level" entry in <see cref="RetrievalChunk.Record"/>
     /// (set by TreeIndexProcessor during ingestion). Chunks without level metadata are treated as leaves.
+    /// The tree traversal, which goes down through the children of the chosen nodes, is
+    /// <see cref="TreeSearchRetriever.TraverseAsync"/>.
     /// </remarks>
-    private static List<RetrievalChunk> ApplyTreeTraversal(
+    private static List<RetrievalChunk> ApplyCollapsedTree(
         List<RetrievalChunk> chunks, int resultsPerLevel, int top)
     {
         static int GetLevel(RetrievalChunk chunk)

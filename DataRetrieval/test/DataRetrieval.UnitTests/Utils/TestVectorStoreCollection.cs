@@ -9,7 +9,7 @@ namespace CommunityToolkit.DataRetrieval.UnitTests.Utils;
 
 /// <summary>
 /// In-memory <see cref="VectorStoreCollection{TKey, TRecord}"/> fake for testing
-/// components that depend on vector search.
+/// components that depend on vector search. It applies the filter of the search options.
 /// </summary>
 public sealed class TestVectorStoreCollection : VectorStoreCollection<string, Dictionary<string, object?>>
 {
@@ -49,7 +49,14 @@ public sealed class TestVectorStoreCollection : VectorStoreCollection<string, Di
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         await Task.CompletedTask;
-        foreach (var result in _searchResults.Take(top))
+        IEnumerable<VectorSearchResult<Dictionary<string, object?>>> results = _searchResults;
+        if (options?.Filter is { } filter)
+        {
+            var predicate = filter.Compile();
+            results = results.Where(r => predicate(r.Record));
+        }
+
+        foreach (var result in results.Take(top))
         {
             cancellationToken.ThrowIfCancellationRequested();
             yield return result;

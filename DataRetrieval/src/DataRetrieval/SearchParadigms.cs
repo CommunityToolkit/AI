@@ -18,8 +18,8 @@ internal static class SearchParadigms
     /// <summary>The vector search, or the hybrid search when the search options ask for it.</summary>
     internal const string Vector = "Vector";
 
-    /// <summary>The search of the levels of a tree index.</summary>
-    internal const string TreeTraversal = "TreeTraversal";
+    /// <summary>The collapsed-tree search of RAPTOR: the nodes of all the levels of a tree index together.</summary>
+    internal const string CollapsedTree = "CollapsedTree";
 
     /// <summary>The search of a named entity.</summary>
     internal const string EntityFiltered = "EntityFiltered";

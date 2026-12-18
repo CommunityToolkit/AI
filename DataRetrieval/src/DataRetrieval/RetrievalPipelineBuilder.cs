@@ -58,7 +58,7 @@ public class RetrievalPipelineBuilder
         return this;
     }
 
-    /// <summary>Adds RAPTOR-style tree traversal for hierarchical search.</summary>
+    /// <summary>Adds the collapsed-tree search of RAPTOR over a tree index: its summaries and passages together.</summary>
     public RetrievalPipelineBuilder UseTreeSearch(Action<TreeSearchOptions>? configure = null)
     {
         QueryProcessorFactories.Add(_ =>
@@ -162,7 +162,7 @@ public class QueryExpansionOptions
 /// <summary>Options for tree search retrieval.</summary>
 public class TreeSearchOptions
 {
-    /// <summary>Number of results per tree level.</summary>
+    /// <summary>The most summaries of each level that the collapsed-tree search keeps.</summary>
     public int ResultsPerLevel { get; set; } = 3;
 }
 
