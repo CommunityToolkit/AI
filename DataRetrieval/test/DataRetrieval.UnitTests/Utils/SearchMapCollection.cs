@@ -12,7 +12,7 @@ namespace CommunityToolkit.DataRetrieval.UnitTests.Utils;
 /// search text, the results configured for it, in their order. It applies the filter of the search
 /// options and records every search it receives.
 /// </summary>
-public sealed class SearchMapCollection : VectorStoreCollection<string, Doc>
+public class SearchMapCollection : VectorStoreCollection<string, Doc>
 {
     private readonly Dictionary<string, List<VectorSearchResult<Doc>>> _results = [];
 

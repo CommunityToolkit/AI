@@ -69,6 +69,7 @@ public sealed class RetrievalPipeline : IDisposable
     /// <param name="query">The user query.</param>
     /// <param name="topK">Maximum results to retrieve per search variant.</param>
     /// <param name="contentSelector">Extracts text content from a record for result processing.</param>
+    /// <param name="searchOptions">The filter and the kind of search of the search stage.</param>
     /// <param name="cancellationToken">The token to monitor for cancellation requests.</param>
     /// <returns>The retrieval results.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="collection"/> is <see langword="null"/>.</exception>
@@ -80,6 +81,7 @@ public sealed class RetrievalPipeline : IDisposable
         string query,
         int topK = 5,
         Func<TRecord, string>? contentSelector = null,
+        RetrievalSearchOptions<TRecord>? searchOptions = null,
         CancellationToken cancellationToken = default)
         where TKey : notnull
         where TRecord : class
@@ -112,7 +114,11 @@ public sealed class RetrievalPipeline : IDisposable
             foreach (string variant in retrievalQuery.Variants)
             {
                 _logger?.SearchingVariant(variant.Length > 80 ? variant[..80] : variant);
-                var searchResults = collection.SearchAsync(variant, top: searchTopK, cancellationToken: cancellationToken);
+                var searchResults = searchOptions?.UseHybridSearch == true && collection is IKeywordHybridSearchable<TRecord> hybrid
+                    ? hybrid.HybridSearchAsync(
+                        variant, Keywords(variant), searchTopK, new HybridSearchOptions<TRecord> { Filter = searchOptions.Filter }, cancellationToken)
+                    : collection.SearchAsync(
+                        variant, searchTopK, new VectorSearchOptions<TRecord> { Filter = searchOptions?.Filter }, cancellationToken);
                 var variantChunks = new List<RetrievalChunk>();
                 chunksPerVariant.Add(variantChunks);
 
@@ -163,6 +169,35 @@ public sealed class RetrievalPipeline : IDisposable
             rootActivity?.SetTag("rag.results.final_count", results.Chunks.Count);
             return results;
         }
+    }
+
+    /// <summary>
+    /// Returns the words of a query variant, as keywords for a hybrid search.
+    /// </summary>
+    private static List<string> Keywords(string variant)
+    {
+        var keywords = new List<string>();
+        int start = -1;
+        for (int i = 0; i <= variant.Length; i++)
+        {
+            bool isWordChar = i < variant.Length && char.IsLetterOrDigit(variant[i]);
+            if (isWordChar && start < 0)
+            {
+                start = i;
+            }
+            else if (!isWordChar && start >= 0)
+            {
+                string word = variant.Substring(start, i - start);
+                if (!keywords.Contains(word, StringComparer.OrdinalIgnoreCase))
+                {
+                    keywords.Add(word);
+                }
+
+                start = -1;
+            }
+        }
+
+        return keywords;
     }
 
     /// <summary>

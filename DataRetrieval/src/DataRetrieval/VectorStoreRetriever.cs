@@ -32,6 +32,7 @@ public sealed class VectorStoreRetriever<TKey, TRecord> : IRetriever
     private readonly RetrievalPipeline _pipeline;
     private readonly VectorStoreCollection<TKey, TRecord> _collection;
     private readonly Func<TRecord, string>? _contentSelector;
+    private readonly RetrievalSearchOptions<TRecord>? _searchOptions;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="VectorStoreRetriever{TKey, TRecord}"/> class.
@@ -39,14 +40,17 @@ public sealed class VectorStoreRetriever<TKey, TRecord> : IRetriever
     /// <param name="pipeline">The retrieval pipeline to use.</param>
     /// <param name="collection">The vector store collection to search.</param>
     /// <param name="contentSelector">Optional function to extract text content from a record.</param>
+    /// <param name="searchOptions">Optional filter and kind of search for the search stage.</param>
     public VectorStoreRetriever(
         RetrievalPipeline pipeline,
         VectorStoreCollection<TKey, TRecord> collection,
-        Func<TRecord, string>? contentSelector = null)
+        Func<TRecord, string>? contentSelector = null,
+        RetrievalSearchOptions<TRecord>? searchOptions = null)
     {
         _pipeline = Throw.IfNull(pipeline);
         _collection = Throw.IfNull(collection);
         _contentSelector = contentSelector;
+        _searchOptions = searchOptions;
     }
 
     /// <inheritdoc/>
@@ -55,6 +59,6 @@ public sealed class VectorStoreRetriever<TKey, TRecord> : IRetriever
         int topK = 5,
         CancellationToken cancellationToken = default)
     {
-        return _pipeline.ProcessAsync(_collection, query, topK, _contentSelector, cancellationToken);
+        return _pipeline.ProcessAsync(_collection, query, topK, _contentSelector, _searchOptions, cancellationToken);
     }
 }

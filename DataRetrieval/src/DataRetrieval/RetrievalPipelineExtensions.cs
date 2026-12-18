@@ -19,6 +19,7 @@ public static class RetrievalPipelineExtensions
     /// <param name="pipeline">The retrieval pipeline.</param>
     /// <param name="collection">The vector store collection to search.</param>
     /// <param name="contentSelector">Optional function to extract text content from a record.</param>
+    /// <param name="searchOptions">Optional filter and kind of search for the search stage.</param>
     /// <returns>An <see cref="IRetriever"/> that processes queries through this pipeline against the specified collection.</returns>
     /// <remarks>
     /// This is symmetric with <c>IngestionPipeline.ProcessAsync</c> — both pipelines are engines that
@@ -35,10 +36,11 @@ public static class RetrievalPipelineExtensions
     public static IRetriever AsRetriever<TKey, TRecord>(
         this RetrievalPipeline pipeline,
         VectorStoreCollection<TKey, TRecord> collection,
-        Func<TRecord, string>? contentSelector = null)
+        Func<TRecord, string>? contentSelector = null,
+        RetrievalSearchOptions<TRecord>? searchOptions = null)
         where TKey : notnull
         where TRecord : class
     {
-        return new VectorStoreRetriever<TKey, TRecord>(pipeline, collection, contentSelector);
+        return new VectorStoreRetriever<TKey, TRecord>(pipeline, collection, contentSelector, searchOptions);
     }
 }
