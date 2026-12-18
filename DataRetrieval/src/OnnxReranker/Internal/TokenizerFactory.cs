@@ -34,23 +34,34 @@ internal static class TokenizerFactory
     }
 
     /// <summary>
-    /// Extracts BOS (CLS) and SEP token IDs from tokenizer_config.json.
-    /// Also determines whether the model uses double separators (RoBERTa-family).
+    /// Returns the BOS (CLS) and SEP token IDs of the tokenizer that <see cref="LoadTokenizer"/> loads from the same path,
+    /// and whether the model puts two separators between the texts (RoBERTa family).
     /// </summary>
     public static (int? BosTokenId, int? SepTokenId, bool DoubleSeparator) DiscoverSpecialTokens(string tokenizerPath)
     {
         string? configPath = null;
+        string? vocabTxtPath = null;
 
         if (Directory.Exists(tokenizerPath))
         {
             var candidate = Path.Combine(tokenizerPath, "tokenizer_config.json");
             if (File.Exists(candidate))
                 configPath = candidate;
+            else if (File.Exists(Path.Combine(tokenizerPath, "vocab.txt")))
+                vocabTxtPath = Path.Combine(tokenizerPath, "vocab.txt");
         }
         else if (Path.GetFileName(tokenizerPath).Equals("tokenizer_config.json", StringComparison.OrdinalIgnoreCase))
         {
             configPath = tokenizerPath;
         }
+        else if (Path.GetExtension(tokenizerPath).Equals(".txt", StringComparison.OrdinalIgnoreCase))
+        {
+            vocabTxtPath = tokenizerPath;
+        }
+
+        // A BERT vocabulary alone, which LoadTokenizer reads before a tokenizer.json: one separator between the texts.
+        if (vocabTxtPath != null)
+            return (VocabTxtId(vocabTxtPath, "[CLS]"), VocabTxtId(vocabTxtPath, "[SEP]"), false);
 
         if (configPath == null)
             return DiscoverSpecialTokensFromTokenizerJson(tokenizerPath);
@@ -58,63 +69,83 @@ internal static class TokenizerFactory
         var json = File.ReadAllText(configPath);
         using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;
+        var directory = Path.GetDirectoryName(configPath) ?? string.Empty;
 
-        int? bosId = null;
-        int? sepId = null;
+        var tokenizerClass = root.TryGetProperty("tokenizer_class", out var tc) ? tc.GetString() ?? "" : "";
+        if (tokenizerClass.EndsWith("Fast", StringComparison.Ordinal))
+            tokenizerClass = tokenizerClass[..^4];
 
-        var clsTokenStr = root.TryGetProperty("cls_token", out var cls) ? cls.GetString() : null;
-        var sepTokenStr = root.TryGetProperty("sep_token", out var sep) ? sep.GetString() : null;
-
-        if (clsTokenStr != null && sepTokenStr != null
-            && root.TryGetProperty("added_tokens_decoder", out var decoder))
+        // The tokens of the class, when the configuration doesn't name them, and their ids in the vocabularies the
+        // class was trained with, when the files of the tokenizer don't have them either.
+        (string? defaultCls, string? defaultSep, int? defaultBos, int? defaultSepId) = tokenizerClass switch
         {
-            foreach (var entry in decoder.EnumerateObject())
-            {
-                if (!int.TryParse(entry.Name, out int tokenId)) continue;
-                var content = entry.Value.TryGetProperty("content", out var c) ? c.GetString() : null;
-                if (content == null) continue;
+            "BertTokenizer" or "DistilBertTokenizer" => ("[CLS]", "[SEP]", (int?)101, (int?)102),
+            "RobertaTokenizer" or "GPT2Tokenizer" or "XLMRobertaTokenizer" => ("<s>", "</s>", (int?)0, (int?)2),
+            "DebertaTokenizer" or "DebertaV2Tokenizer" => ("[CLS]", "[SEP]", (int?)1, (int?)2),
+            _ => ((string?)null, (string?)null, (int?)null, (int?)null)
+        };
+        var clsText = TokenText(root, "cls_token") ?? defaultCls;
+        var sepText = TokenText(root, "sep_token") ?? defaultSep;
 
-                if (content == clsTokenStr && bosId == null)
-                    bosId = tokenId;
-                if (content == sepTokenStr && sepId == null)
-                    sepId = tokenId;
-            }
-        }
+        // The ids of the configuration, then those of the files of the tokenizer: the BERT classes read vocab.txt.
+        bool readsVocabTxt = tokenizerClass is "BertTokenizer" or "DistilBertTokenizer";
+        int? bosId = DecoderId(root, clsText) ?? FileTokenId(directory, clsText, readsVocabTxt) ?? defaultBos;
+        int? sepId = DecoderId(root, sepText) ?? FileTokenId(directory, sepText, readsVocabTxt) ?? defaultSepId;
 
-        if (bosId == null || sepId == null)
-        {
-            var tokenizerClass = root.TryGetProperty("tokenizer_class", out var tc) ? tc.GetString() ?? "" : "";
-            if (tokenizerClass.EndsWith("Fast", StringComparison.Ordinal))
-                tokenizerClass = tokenizerClass[..^4];
-
-            (int? defaultBos, int? defaultSep) = tokenizerClass switch
-            {
-                "BertTokenizer" or "DistilBertTokenizer" => ((int?)101, (int?)102),
-                "RobertaTokenizer" or "GPT2Tokenizer" => ((int?)0, (int?)2),
-                "DebertaTokenizer" or "DebertaV2Tokenizer" => ((int?)1, (int?)2),
-                "XLMRobertaTokenizer" => ((int?)0, (int?)2),
-                _ => ((int?)null, (int?)null)
-            };
-            bosId ??= defaultBos;
-            sepId ??= defaultSep;
-        }
-
-        // Newer configurations (for example tokenizer_class "TokenizersBackend") may have no
-        // added_tokens_decoder: the ids of the special tokens are then in tokenizer.json.
-        var tokenizerJsonPath = Path.Combine(Path.GetDirectoryName(configPath) ?? string.Empty, "tokenizer.json");
-        if ((bosId == null || sepId == null) && File.Exists(tokenizerJsonPath))
-        {
-            using var tokenizerJson = JsonDocument.Parse(File.ReadAllText(tokenizerJsonPath));
-            bosId ??= FindAddedTokenId(tokenizerJson.RootElement, clsTokenStr);
-            sepId ??= FindAddedTokenId(tokenizerJson.RootElement, sepTokenStr);
-        }
-
-        var tokClass = root.TryGetProperty("tokenizer_class", out var t) ? t.GetString() ?? "" : "";
-        if (tokClass.EndsWith("Fast", StringComparison.Ordinal))
-            tokClass = tokClass[..^4];
-        bool doubleSep = tokClass is "RobertaTokenizer" or "GPT2Tokenizer" or "XLMRobertaTokenizer";
+        bool doubleSep = tokenizerClass is "RobertaTokenizer" or "GPT2Tokenizer" or "XLMRobertaTokenizer";
 
         return (bosId, sepId, doubleSep);
+    }
+
+    // The id of a token in the added_tokens_decoder of tokenizer_config.json.
+    private static int? DecoderId(JsonElement config, string? token)
+    {
+        if (token == null || !config.TryGetProperty("added_tokens_decoder", out var decoder) || decoder.ValueKind != JsonValueKind.Object)
+            return null;
+
+        foreach (var entry in decoder.EnumerateObject())
+        {
+            if (int.TryParse(entry.Name, out int id) && entry.Value.TryGetProperty("content", out var content) && content.GetString() == token)
+                return id;
+        }
+
+        return null;
+    }
+
+    // The id of a token in the files of the tokenizer in a directory: tokenizer.json (its added tokens, then its
+    // vocabulary) and vocab.txt, in the order the tokenizer reads them.
+    private static int? FileTokenId(string directory, string? token, bool vocabTxtFirst)
+    {
+        if (token == null)
+            return null;
+
+        var vocabTxt = Path.Combine(directory, "vocab.txt");
+        if (vocabTxtFirst && File.Exists(vocabTxt) && VocabTxtId(vocabTxt, token) is int vocabTxtId)
+            return vocabTxtId;
+
+        var tokenizerJsonPath = Path.Combine(directory, "tokenizer.json");
+        if (File.Exists(tokenizerJsonPath))
+        {
+            using var tokenizerJson = JsonDocument.Parse(File.ReadAllText(tokenizerJsonPath));
+            if ((FindAddedTokenId(tokenizerJson.RootElement, token) ?? VocabularyId(tokenizerJson.RootElement, token)) is int id)
+                return id;
+        }
+
+        return !vocabTxtFirst && File.Exists(vocabTxt) ? VocabTxtId(vocabTxt, token) : null;
+    }
+
+    // The id of a token of a vocab.txt: its line, counted from 0.
+    private static int? VocabTxtId(string vocabTxtPath, string token)
+    {
+        int id = 0;
+        foreach (var line in File.ReadLines(vocabTxtPath))
+        {
+            if (line.TrimEnd('\r') == token)
+                return id;
+            id++;
+        }
+
+        return null;
     }
 
     // Without a tokenizer_config.json, the separators come from the post_processor of tokenizer.json,
