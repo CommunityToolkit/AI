@@ -245,6 +245,11 @@ internal static class TokenizerFactory
         if (File.Exists(vocabTxt))
             return LoadFromVocabFile(vocabTxt);
 
+        // tokenizer.json before the SentencePiece models: it has the ids of the vocabulary of the model.
+        var tokenizerJson = Path.Combine(directory, "tokenizer.json");
+        if (File.Exists(tokenizerJson) && ReadableModelType(tokenizerJson) != null)
+            return LoadFromHuggingFaceTokenizerJson(tokenizerJson);
+
         var spModel = Path.Combine(directory, "tokenizer.model");
         if (File.Exists(spModel))
             return LoadFromVocabFile(spModel);
@@ -257,7 +262,6 @@ internal static class TokenizerFactory
         if (File.Exists(spmModel))
             return LoadFromVocabFile(spmModel);
 
-        var tokenizerJson = Path.Combine(directory, "tokenizer.json");
         if (File.Exists(tokenizerJson))
             return LoadFromHuggingFaceTokenizerJson(tokenizerJson);
 
@@ -286,13 +290,13 @@ internal static class TokenizerFactory
         {
             "BertTokenizer" => LoadBertFromConfig(directory, root),
             "DistilBertTokenizer" => LoadBertFromConfig(directory, root),
-            "XLMRobertaTokenizer" => LoadSentencePieceFromDirectory(directory),
-            "LlamaTokenizer" => LoadSentencePieceFromDirectory(directory),
-            "CamembertTokenizer" => LoadSentencePieceFromDirectory(directory),
-            "T5Tokenizer" => LoadSentencePieceFromDirectory(directory),
-            "AlbertTokenizer" => LoadSentencePieceFromDirectory(directory),
-            "DebertaTokenizer" => LoadSentencePieceFromDirectory(directory),
-            "DebertaV2Tokenizer" => LoadSentencePieceFromDirectory(directory),
+            "XLMRobertaTokenizer" => LoadSentencePieceFromDirectory(directory, tokenizerClass),
+            "LlamaTokenizer" => LoadSentencePieceFromDirectory(directory, tokenizerClass),
+            "CamembertTokenizer" => LoadSentencePieceFromDirectory(directory, tokenizerClass),
+            "T5Tokenizer" => LoadSentencePieceFromDirectory(directory, tokenizerClass),
+            "AlbertTokenizer" => LoadSentencePieceFromDirectory(directory, tokenizerClass),
+            "DebertaTokenizer" => LoadSentencePieceFromDirectory(directory, tokenizerClass),
+            "DebertaV2Tokenizer" => LoadSentencePieceFromDirectory(directory, tokenizerClass),
             "GPT2Tokenizer" => LoadBpeFromDirectory(directory),
             "RobertaTokenizer" => LoadBpeFromDirectory(directory),
             _ when File.Exists(Path.Combine(directory, "tokenizer.json")) =>
@@ -319,22 +323,41 @@ internal static class TokenizerFactory
         return BertTokenizer.Create(stream, new BertOptions { LowerCaseBeforeTokenization = lowerCase });
     }
 
-    private static Tokenizer LoadSentencePieceFromDirectory(string directory)
+    private static Tokenizer LoadSentencePieceFromDirectory(string directory, string tokenizerClass)
     {
+        // tokenizer.json has the ids of the vocabulary of the model. The SentencePiece model of XLM-RoBERTa and
+        // CamemBERT numbers its pieces differently (fairseq shifted them), so they need tokenizer.json.
+        var tokenizerJson = Path.Combine(directory, "tokenizer.json");
+        if (File.Exists(tokenizerJson) && ReadableModelType(tokenizerJson) == "Unigram")
+            return LoadUnigram(tokenizerJson);
+
+        if (tokenizerClass is "XLMRobertaTokenizer" or "CamembertTokenizer")
+            throw ShiftedIds(directory);
+
         var candidates = new[] { "sentencepiece.bpe.model", "tokenizer.model", "spiece.model", "spm.model" };
         foreach (var candidate in candidates)
         {
             var spPath = Path.Combine(directory, candidate);
             if (File.Exists(spPath))
-            {
-                using var stream = File.OpenRead(spPath);
-                return SentencePieceTokenizer.Create(stream);
-            }
+                return LoadFromVocabFile(spPath);
         }
 
         throw new FileNotFoundException(
             $"SentencePiece tokenizer requires one of [{string.Join(", ", candidates)}] in '{directory}'.");
     }
+
+    // The type of the model of a tokenizer.json that this factory reads: Unigram, WordPiece or BPE (byte-level only).
+    private static string? ReadableModelType(string tokenizerJson)
+    {
+        using var doc = JsonDocument.Parse(File.ReadAllText(tokenizerJson));
+        var root = doc.RootElement;
+        var type = root.TryGetProperty("model", out var model) && model.TryGetProperty("type", out var t) ? t.GetString() : null;
+        return type is "Unigram" or "WordPiece" || (type == "BPE" && IsByteLevelBpe(root)) ? type : null;
+    }
+
+    private static NotSupportedException ShiftedIds(string directory)
+        => new($"The SentencePiece model in '{directory}' numbers its pieces differently from the vocabulary of the model " +
+            "(XLM-RoBERTa and CamemBERT, from fairseq). Add the tokenizer.json of the model.");
 
     private static Tokenizer LoadBpeFromDirectory(string directory)
     {
@@ -449,11 +472,15 @@ internal static class TokenizerFactory
     private static Tokenizer LoadFromVocabFile(string path)
     {
         var ext = Path.GetExtension(path).ToLowerInvariant();
+        if (Path.GetFileName(path).Equals("sentencepiece.bpe.model", StringComparison.OrdinalIgnoreCase))
+            throw ShiftedIds(Path.GetDirectoryName(path) ?? path);
+
         using var stream = File.OpenRead(path);
         return ext switch
         {
             ".txt" => BertTokenizer.Create(stream),
-            ".model" => SentencePieceTokenizer.Create(stream),
+            // Without the beginning-of-sentence token: the pair tokenizer adds the special tokens itself.
+            ".model" => SentencePieceTokenizer.Create(stream, addBeginningOfSentence: false, addEndOfSentence: false),
             _ => throw new NotSupportedException(
                 $"Unsupported vocab file extension '{ext}'. " +
                 $"Use .txt for BERT/WordPiece, .model for SentencePiece, " +

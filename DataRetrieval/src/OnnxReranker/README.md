@@ -30,7 +30,9 @@ IReadOnlyList<RetrievalChunk> reranked = await reranker.RerankAsync("How do I re
 - The score of the cross-encoder goes in `RetrievalChunk.RerankScore`; `RetrievalChunk.Score` keeps
   the score of the search.
 - `TokenizerPath` is the folder of the model, with a `tokenizer_config.json`, or a vocabulary file.
-  BERT (WordPiece), SentencePiece, byte-level BPE and `tokenizer.json` files are read.
+  BERT (WordPiece), SentencePiece, byte-level BPE and `tokenizer.json` files are read. A `tokenizer.json` is read
+  before a SentencePiece model, because it has the ids of the vocabulary of the model: XLM-RoBERTa models, such
+  as the BGE re-rankers, need it.
 - `RerankScore` is a sigmoid of the logit of the model, between 0 and 1; with `ApplySigmoid = false`
   it is the raw logit of the model.
 - A pair longer than `MaxTokenLength` (512) loses tokens from its longer text first; the separators stay.

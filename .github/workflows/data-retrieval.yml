@@ -55,11 +55,12 @@ jobs:
         run: dotnet restore DataRetrieval/DataRetrieval.slnf --configfile nuget.config
       - name: Build
         run: dotnet build DataRetrieval/DataRetrieval.slnf --no-restore -c Release
-      # The re-ranker tests download a small cross-encoder from Hugging Face at a fixed revision.
+      # The re-ranker tests download a small cross-encoder and the tokenizers of two other re-rankers from
+      # Hugging Face, at the fixed revisions of these two files.
       - uses: actions/cache@v5
         with:
           path: ${{ runner.temp }}/models
-          key: dataretrieval-models-rerank-mini-32m-fd56083720395487
+          key: dataretrieval-models-${{ hashFiles('DataRetrieval/test/OnnxReranker.UnitTests/RerankerModel.cs', 'DataRetrieval/test/OnnxReranker.UnitTests/TokenizerFiles.cs') }}
       - name: Test
         env:
           DATARETRIEVAL_MODELS: ${{ runner.temp }}/models
