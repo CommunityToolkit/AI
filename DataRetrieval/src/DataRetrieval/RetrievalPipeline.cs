@@ -260,7 +260,15 @@ public sealed class RetrievalPipeline : IDisposable
             return 0; // Default to leaf
         }
 
-        var byLevel = chunks.GroupBy(GetLevel).ToDictionary(g => g.Key, g => g.OrderByDescending(c => c.Score).ToList());
+        // The chunks are in the order of the search, best first. Their scores are similarities or
+        // distances, depending on the distance function of the collection, so the order is kept.
+        var rank = new Dictionary<RetrievalChunk, int>();
+        for (int i = 0; i < chunks.Count; i++)
+        {
+            rank[chunks[i]] = i;
+        }
+
+        var byLevel = chunks.GroupBy(GetLevel).ToDictionary(g => g.Key, g => g.ToList());
 
         var result = new List<RetrievalChunk>();
 
@@ -282,7 +290,6 @@ public sealed class RetrievalPipeline : IDisposable
             result.AddRange(roots.Take(resultsPerLevel));
         }
 
-        // Score: keep original scores but ensure leaves rank first
-        return result.OrderByDescending(c => c.Score).Take(top).ToList();
+        return result.OrderBy(c => rank[c]).Take(top).ToList();
     }
 }

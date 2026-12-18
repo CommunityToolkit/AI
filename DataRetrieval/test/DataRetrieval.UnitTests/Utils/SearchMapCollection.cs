@@ -27,6 +27,13 @@ public class SearchMapCollection : VectorStoreCollection<string, Doc>
         return this;
     }
 
+    /// <summary>Configures the results of a search text, best first, with distances: increasing scores.</summary>
+    public SearchMapCollection MapDistances(string searchValue, params Doc[] docs)
+    {
+        _results[searchValue] = docs.Select((d, i) => new VectorSearchResult<Doc>(d, 0.1 + (i * 0.1))).ToList();
+        return this;
+    }
+
     public override async IAsyncEnumerable<VectorSearchResult<Doc>> SearchAsync<TInput>(
         TInput searchValue,
         int top,

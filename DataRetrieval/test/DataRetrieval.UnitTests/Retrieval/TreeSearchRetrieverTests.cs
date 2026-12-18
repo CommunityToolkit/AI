@@ -2,6 +2,8 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 
+using CommunityToolkit.DataRetrieval.UnitTests.Utils;
+
 namespace CommunityToolkit.DataRetrieval.UnitTests.Retrieval;
 
 public class TreeSearchRetrieverTests
@@ -31,13 +33,14 @@ public class TreeSearchRetrieverTests
     [Fact]
     public async Task TraverseAsync_GroupsByLevelAndReturnsOrdered()
     {
+        // A collection returns the best results first: with similarities, the highest score first.
         var collection = new Utils.TestVectorStoreCollection();
-        collection.AddSearchResult("root summary", 0.7,
-            new Dictionary<string, object?> { ["level"] = 2, ["id"] = "root", ["parent_id"] = "" });
-        collection.AddSearchResult("branch summary", 0.8,
-            new Dictionary<string, object?> { ["level"] = 1, ["id"] = "branch-1", ["parent_id"] = "root" });
         collection.AddSearchResult("leaf content", 0.9,
             new Dictionary<string, object?> { ["level"] = 0, ["id"] = "leaf-1", ["parent_id"] = "branch-1" });
+        collection.AddSearchResult("branch summary", 0.8,
+            new Dictionary<string, object?> { ["level"] = 1, ["id"] = "branch-1", ["parent_id"] = "root" });
+        collection.AddSearchResult("root summary", 0.7,
+            new Dictionary<string, object?> { ["level"] = 2, ["id"] = "root", ["parent_id"] = "" });
 
         var results = await TreeSearchRetriever.TraverseAsync(
             collection,
@@ -54,5 +57,19 @@ public class TreeSearchRetrieverTests
         {
             Assert.True(results[i - 1].Score >= results[i].Score);
         }
+    }
+
+    [Fact]
+    public async Task TraverseAsync_KeepsTheSearchOrderWhenTheScoresAreDistances()
+    {
+        // With a distance function the collection returns the best result first, with the lowest score.
+        var collection = new TestVectorStoreCollection();
+        collection.AddSearchResult("best leaf", 0.1, new() { ["level"] = 0 });
+        collection.AddSearchResult("worst leaf", 0.9, new() { ["level"] = 0 });
+
+        var results = await TreeSearchRetriever.TraverseAsync(
+            collection, "q", r => (string)r["content"]!, r => (int)r["level"]!, _ => null, r => (string)r["content"]!, top: 1);
+
+        Assert.Equal("best leaf", Assert.Single(results).Content);
     }
 }

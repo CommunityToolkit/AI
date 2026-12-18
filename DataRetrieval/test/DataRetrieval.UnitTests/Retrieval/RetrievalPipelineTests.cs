@@ -104,6 +104,19 @@ public class RetrievalPipelineTests
     }
 
     [Fact]
+    public async Task TreeTraversal_KeepsTheSearchOrderWhenTheScoresAreDistances()
+    {
+        // With a distance function (for example cosine distance), the best result has the lowest score.
+        var collection = new SearchMapCollection().MapDistances("q", Doc.Of("best"), Doc.Of("second"), Doc.Of("worst"));
+        using var pipeline = new RetrievalPipeline();
+        pipeline.QueryProcessors.Add(new SetMetadata("search_paradigm", "TreeTraversal"));
+
+        var results = await pipeline.ProcessAsync(collection, "q", top: 2, contentSelector: Text);
+
+        Assert.Equal(["best", "second"], results.Chunks.Select(c => c.Content));
+    }
+
+    [Fact]
     public async Task ValidatesTheArguments()
     {
         using var pipeline = new RetrievalPipeline();

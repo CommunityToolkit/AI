@@ -44,21 +44,23 @@ public class TreeSearchRetriever : RetrievalQueryProcessor
     {
         var results = new List<RetrievalChunk>();
 
-        var allResults = new List<(TRecord Record, double Score, int Level)>();
+        // The collection returns the best results first. Their scores are similarities or distances,
+        // depending on its distance function, so the order of the search is kept, not the scores.
+        var allResults = new List<(TRecord Record, double Score, int Level, int Rank)>();
         await foreach (var hit in collection.SearchAsync(query, top: top * 3, cancellationToken: cancellationToken))
         {
             if (hit.Record is not null)
             {
                 var level = levelSelector(hit.Record);
-                allResults.Add((hit.Record, hit.Score ?? 0, level));
+                allResults.Add((hit.Record, hit.Score ?? 0, level, allResults.Count));
             }
         }
 
-        var roots = allResults.Where(r => r.Level == 2).OrderByDescending(r => r.Score).Take(top);
-        var branches = allResults.Where(r => r.Level == 1).OrderByDescending(r => r.Score).Take(top);
-        var leaves = allResults.Where(r => r.Level == 0).OrderByDescending(r => r.Score).Take(top);
+        var roots = allResults.Where(r => r.Level == 2).Take(top);
+        var branches = allResults.Where(r => r.Level == 1).Take(top);
+        var leaves = allResults.Where(r => r.Level == 0).Take(top);
 
-        foreach (var item in roots.Concat(branches).Concat(leaves))
+        foreach (var item in roots.Concat(branches).Concat(leaves).OrderBy(r => r.Rank).Take(top))
         {
             var chunk = new RetrievalChunk(contentSelector(item.Record), item.Score);
             chunk.Record["level"] = item.Level;
@@ -67,6 +69,6 @@ public class TreeSearchRetriever : RetrievalQueryProcessor
             results.Add(chunk);
         }
 
-        return results.OrderByDescending(r => r.Score).Take(top).ToList();
+        return results;
     }
 }
