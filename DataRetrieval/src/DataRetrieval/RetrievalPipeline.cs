@@ -111,6 +111,17 @@ public sealed class RetrievalPipeline : IDisposable
                 && SearchParadigms.CollapsedTree.Equals(paradigm?.ToString(), StringComparison.OrdinalIgnoreCase);
             int searchTop = isCollapsedTree ? top * 3 : top;
 
+            // The query about a named entity, with a filter for its records: they must match the filter of the search too.
+            var filter = searchOptions?.Filter;
+            if (SearchParadigms.EntityFiltered.Equals(paradigm?.ToString(), StringComparison.OrdinalIgnoreCase)
+                && retrievalQuery.Metadata.TryGetValue(SearchParadigms.EntityKey, out var entity)
+                && entity is string { Length: > 0 } entityName
+                && searchOptions?.EntityFilter is { } entityFilter)
+            {
+                filter = ParameterReplacer.And(filter, entityFilter(entityName));
+                rootActivity?.SetTag("rag.search_paradigm", SearchParadigms.EntityFiltered);
+            }
+
             // A collection can implement the hybrid search and not offer it, as Chroma and Milvus do without a
             // full-text indexed property: GetService tells.
             var hybrid = searchOptions?.UseHybridSearch == true
@@ -125,10 +136,10 @@ public sealed class RetrievalPipeline : IDisposable
                         variant,
                         searchOptions!.KeywordSelector?.Invoke(variant) ?? Keywords(variant),
                         searchTop,
-                        new HybridSearchOptions<TRecord> { Filter = searchOptions.Filter },
+                        new HybridSearchOptions<TRecord> { Filter = filter },
                         cancellationToken)
                     : collection.SearchAsync(
-                        variant, searchTop, new VectorSearchOptions<TRecord> { Filter = searchOptions?.Filter }, cancellationToken);
+                        variant, searchTop, new VectorSearchOptions<TRecord> { Filter = filter }, cancellationToken);
                 var variantChunks = new List<RetrievalChunk>();
                 chunksPerVariant.Add(variantChunks);
 

@@ -15,8 +15,10 @@ namespace CommunityToolkit.DataRetrieval;
 /// <list type="bullet">
 ///   <item>Vector: specific factual queries → standard vector search</item>
 ///   <item>CollapsedTree: broad/thematic queries → the summaries and the passages of a tree index together</item>
-///   <item>EntityFiltered: entity-specific queries → vector search with entity metadata filter</item>
+///   <item>EntityFiltered: entity-specific queries → the search filtered by <see cref="RetrievalSearchOptions{TRecord}.EntityFilter"/>
+///   for the name of the entity, which the router stores as "entity" in <see cref="RetrievalQuery.Metadata"/></item>
 /// </list>
+/// Without an <see cref="RetrievalSearchOptions{TRecord}.EntityFilter"/>, the entity-specific queries are searched as the others.
 /// </remarks>
 public class AdaptiveRouter : RetrievalQueryProcessor
 {
@@ -43,7 +45,8 @@ public class AdaptiveRouter : RetrievalQueryProcessor
 
             Query: "{{query.Text}}"
 
-            Return ONLY valid JSON: {"paradigm": "vector", "reasoning": "one sentence"}
+            For "entity", "entity" is the name of the entity as the query writes it; for the other categories it is null.
+            Return ONLY valid JSON: {"paradigm": "vector", "entity": null, "reasoning": "one sentence"}
             """;
 
         var response = await _chatClient.GetResponseAsync(prompt,
@@ -60,13 +63,17 @@ public class AdaptiveRouter : RetrievalQueryProcessor
             var result = JsonSerializer.Deserialize<RouterResponse>(
                 response.Text ?? "{}", JsonDefaults.Options);
 
-            // The categories of the prompt become the paradigms that the pipeline reads.
+            // The categories of the prompt become the paradigms that the pipeline reads. An entity without a name
+            // gives nothing to filter by.
             paradigm = result?.Paradigm switch
             {
                 "tree" => SearchParadigms.CollapsedTree,
-                "entity" => SearchParadigms.EntityFiltered,
+                "entity" when !string.IsNullOrWhiteSpace(result.Entity) => SearchParadigms.EntityFiltered,
                 _ => SearchParadigms.Vector
             };
+
+            if (paradigm == SearchParadigms.EntityFiltered)
+                query.Metadata[SearchParadigms.EntityKey] = result!.Entity!.Trim();
 
             if (result?.Reasoning is not null)
                 query.Metadata["router_reasoning"] = result.Reasoning;
@@ -84,6 +91,9 @@ public class AdaptiveRouter : RetrievalQueryProcessor
     {
         [JsonPropertyName("paradigm")]
         public string Paradigm { get; set; } = "vector";
+
+        [JsonPropertyName("entity")]
+        public string? Entity { get; set; }
 
         [JsonPropertyName("reasoning")]
         public string? Reasoning { get; set; }

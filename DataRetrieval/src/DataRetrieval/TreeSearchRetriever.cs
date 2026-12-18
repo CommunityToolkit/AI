@@ -141,9 +141,4 @@ public class TreeSearchRetriever : RetrievalQueryProcessor
 
         return Expression.Lambda<Func<TRecord, bool>>(filter, record);
     }
-
-    private sealed class ParameterReplacer(ParameterExpression from, ParameterExpression to) : ExpressionVisitor
-    {
-        protected override Expression VisitParameter(ParameterExpression node) => node == from ? to : node;
-    }
 }

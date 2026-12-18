@@ -43,4 +43,16 @@ public sealed class RetrievalSearchOptions<TRecord>
     /// that keeps only the significant words, or the terms of the domain, can find more.
     /// </remarks>
     public Func<string, ICollection<string>>? KeywordSelector { get; set; }
+
+    /// <summary>
+    /// Gets or sets the function that returns the filter of the records about a named entity, such as a person or an
+    /// organization, for the queries that an <see cref="AdaptiveRouter"/> routes to the entity search, or
+    /// <see langword="null"/> to search those queries as the others. Default: <see langword="null"/>.
+    /// </summary>
+    /// <remarks>
+    /// It receives the name of the entity as the query writes it. A record must match <see cref="Filter"/> too. For
+    /// example, with the organizations that a passage names in a list:
+    /// <c>EntityFilter = entity =&gt; r =&gt; r.Organizations.Contains(entity)</c>.
+    /// </remarks>
+    public Func<string, Expression<Func<TRecord, bool>>>? EntityFilter { get; set; }
 }

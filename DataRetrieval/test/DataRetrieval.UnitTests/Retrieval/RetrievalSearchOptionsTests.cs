@@ -25,6 +25,58 @@ public class RetrievalSearchOptionsTests
     }
 
     [Fact]
+    public async Task EntityFilter_KeepsTheRecordsOfTheEntityThatTheRouterNames()
+    {
+        var collection = new SearchMapCollection().Map(
+            "Which projects does Contoso run?",
+            Doc.Of("Fabrikam projects", source: "Fabrikam"),
+            Doc.Of("Contoso projects", source: "Contoso"),
+            Doc.Of("Contoso code", kind: "code", source: "Contoso"));
+        using var chat = TestChatClient.WithJsonResponse("""{"paradigm": "entity", "entity": "Contoso"}""");
+        using var pipeline = new RetrievalPipeline();
+        pipeline.QueryProcessors.Add(new AdaptiveRouter(chat));
+
+        var results = await pipeline.ProcessAsync(
+            collection, "Which projects does Contoso run?", top: 3, contentSelector: Text,
+            searchOptions: new RetrievalSearchOptions<Doc> { Filter = d => d.Kind == "doc", EntityFilter = entity => d => d.Source == entity });
+
+        Assert.Equal(["Contoso projects"], results.Chunks.Select(c => c.Content));
+    }
+
+    [Theory]
+    [InlineData("""{"paradigm": "vector"}""")]
+    [InlineData("""{"paradigm": "entity"}""")]
+    public async Task EntityFilter_IsNotAppliedWithoutAnEntity(string answer)
+    {
+        var collection = new SearchMapCollection().Map("q", Doc.Of("Fabrikam projects", source: "Fabrikam"), Doc.Of("Contoso projects", source: "Contoso"));
+        using var chat = TestChatClient.WithJsonResponse(answer);
+        using var pipeline = new RetrievalPipeline();
+        pipeline.QueryProcessors.Add(new AdaptiveRouter(chat));
+
+        var results = await pipeline.ProcessAsync(
+            collection, "q", top: 3, contentSelector: Text,
+            searchOptions: new RetrievalSearchOptions<Doc> { EntityFilter = entity => d => d.Source == entity });
+
+        Assert.Equal(["Fabrikam projects", "Contoso projects"], results.Chunks.Select(c => c.Content));
+    }
+
+    [Fact]
+    public async Task EntityFilter_AppliesToTheHybridSearchToo()
+    {
+        var collection = new HybridSearchMapCollection()
+            .MapHybrid("Contoso projects", Doc.Of("Fabrikam projects", source: "Fabrikam"), Doc.Of("Contoso projects", source: "Contoso"));
+        using var chat = TestChatClient.WithJsonResponse("""{"paradigm": "entity", "entity": "Contoso"}""");
+        using var pipeline = new RetrievalPipeline();
+        pipeline.QueryProcessors.Add(new AdaptiveRouter(chat));
+
+        var results = await pipeline.ProcessAsync(
+            collection, "Contoso projects", top: 3, contentSelector: Text,
+            searchOptions: new RetrievalSearchOptions<Doc> { UseHybridSearch = true, EntityFilter = entity => d => d.Source == entity });
+
+        Assert.Equal(["Contoso projects"], results.Chunks.Select(c => c.Content));
+    }
+
+    [Fact]
     public async Task UseHybridSearch_SearchesWithTheWordsOfEachVariant()
     {
         var collection = new HybridSearchMapCollection()
