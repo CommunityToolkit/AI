@@ -27,12 +27,16 @@ internal static class HuggingFaceFiles
         foreach (var (file, sha256) in files)
         {
             string path = Path.Combine(folder, file);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+
+            // The test processes of the target frameworks run at the same time: one of them checks and downloads
+            // the file, the others wait and find it.
+            using var fileLock = await LockAsync(path + ".lock");
             if (File.Exists(path) && Sha256Of(path) == sha256)
             {
                 continue;
             }
 
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             string download = path + ".download";
             using (var response = await http.GetAsync(
                 new Uri($"https://huggingface.co/{repository}/resolve/{revision}/{file}"),
@@ -51,6 +55,25 @@ internal static class HuggingFaceFiles
 
             File.Delete(path);
             File.Move(download, path);
+        }
+    }
+
+    /// <summary>
+    /// Opens a lock file without sharing it: one process, or one caller, at a time holds it, until it disposes it.
+    /// </summary>
+    public static async Task<FileStream> LockAsync(string path, TimeSpan? timeout = null)
+    {
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+        while (true)
+        {
+            try
+            {
+                return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            }
+            catch (IOException) when (waited.Elapsed < (timeout ?? TimeSpan.FromMinutes(10)))
+            {
+                await Task.Delay(100);
+            }
         }
     }
 
