@@ -90,9 +90,11 @@ public class LlmReranker : RetrievalResultProcessor
             ResponseFormat = ChatResponseFormat.Json
         };
 
+        var response = await _chatClient.GetResponseAsync(prompt, options, ct);
+
+        // Only the answer of the model is read here: an error of the service goes to the caller.
         try
         {
-            var response = await _chatClient.GetResponseAsync(prompt, options, ct);
             var result = JsonSerializer.Deserialize<RerankingResponse>(
                 response.Text ?? "{}", JsonDefaults.Options);
             return result?.RankedIndices ?? [];

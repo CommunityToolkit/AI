@@ -96,6 +96,17 @@ public class CragValidatorTests
     }
 
     [Fact]
+    public async Task ProcessAsync_ServiceJsonError_Throws()
+    {
+        // A JsonException of the service, such as an unreadable response envelope, is not an unreadable answer of the model.
+        using var client = TestChatClient.WithException(new System.Text.Json.JsonException("invalid envelope"));
+        var validator = new CragValidator(client);
+        var (results, query) = CreateResultsWithChunks(3);
+
+        await Assert.ThrowsAsync<System.Text.Json.JsonException>(() => validator.ProcessAsync(results, query));
+    }
+
+    [Fact]
     public async Task ProcessAsync_UnreadableAnswer_DefaultsToAmbiguous()
     {
         using var client = TestChatClient.WithJsonResponse("not valid json");

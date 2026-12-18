@@ -75,9 +75,11 @@ public class CragValidator : RetrievalResultProcessor
         };
 
         int score;
+        var response = await _chatClient.GetResponseAsync(prompt, options, cancellationToken);
+
+        // Only the answer of the model is read here: an error of the service goes to the caller.
         try
         {
-            var response = await _chatClient.GetResponseAsync(prompt, options, cancellationToken);
             var result = JsonSerializer.Deserialize<CragResponse>(
                 response.Text ?? "{}", JsonDefaults.Options);
             score = result?.Score is >= 1 and <= 5 ? result.Score : 3;

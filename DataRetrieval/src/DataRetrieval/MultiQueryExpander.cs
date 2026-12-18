@@ -47,9 +47,11 @@ public class MultiQueryExpander : RetrievalQueryProcessor
         };
 
         List<string> variants;
+        var response = await _chatClient.GetResponseAsync(prompt, options, cancellationToken);
+
+        // Only the answer of the model is read here: an error of the service goes to the caller.
         try
         {
-            var response = await _chatClient.GetResponseAsync(prompt, options, cancellationToken);
             var result = JsonSerializer.Deserialize<QueryExpansionResponse>(
                 response.Text ?? "{}", JsonDefaults.Options);
 
