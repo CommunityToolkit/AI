@@ -3,6 +3,7 @@
 
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.ML.Tokenizers;
 
 namespace CommunityToolkit.DataRetrieval.OnnxReranker.Internal;
@@ -220,6 +221,47 @@ internal static class TokenizerFactory
         };
     }
 
+    /// <summary>
+    /// The added tokens of tokenizer.json, special or not (ModernBERT has runs of spaces among them), or those of
+    /// the added_tokens_decoder of tokenizer_config.json when there is no tokenizer.json.
+    /// </summary>
+    public static IReadOnlyList<AddedToken> DiscoverAddedTokens(string tokenizerPath)
+    {
+        var directory = Directory.Exists(tokenizerPath) ? tokenizerPath : Path.GetDirectoryName(tokenizerPath) ?? string.Empty;
+
+        var tokenizerJson = Path.Combine(directory, "tokenizer.json");
+        if (File.Exists(tokenizerJson))
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(tokenizerJson));
+            return doc.RootElement.TryGetProperty("added_tokens", out var added) && added.ValueKind == JsonValueKind.Array
+                ? [.. added.EnumerateArray()
+                    .Where(token => token.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.Number)
+                    .Select(token => ReadAddedToken(token, token.GetProperty("id").GetInt32()))
+                    .OfType<AddedToken>()]
+                : [];
+        }
+
+        var config = Path.Combine(directory, "tokenizer_config.json");
+        if (File.Exists(config))
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(config));
+            if (doc.RootElement.TryGetProperty("added_tokens_decoder", out var decoder) && decoder.ValueKind == JsonValueKind.Object)
+            {
+                return [.. decoder.EnumerateObject()
+                    .Where(entry => int.TryParse(entry.Name, out _))
+                    .Select(entry => ReadAddedToken(entry.Value, int.Parse(entry.Name)))
+                    .OfType<AddedToken>()];
+            }
+        }
+
+        return [];
+    }
+
+    private static AddedToken? ReadAddedToken(JsonElement token, int id)
+        => token.ValueKind == JsonValueKind.Object && token.TryGetProperty("content", out var content) && content.GetString() is { Length: > 0 } text
+            ? new AddedToken(text, id, OptionalBoolean(token, "lstrip") ?? false, OptionalBoolean(token, "rstrip") ?? false, OptionalBoolean(token, "single_word") ?? false)
+            : null;
+
     private static int? FindAddedTokenId(JsonElement tokenizerJson, string? content)
     {
         if (content == null || !tokenizerJson.TryGetProperty("added_tokens", out var addedTokens))
@@ -379,9 +421,9 @@ internal static class TokenizerFactory
         if (!File.Exists(mergesPath))
             throw new FileNotFoundException($"BPE tokenizer requires merges.txt in '{directory}'.");
 
-        using var vocabStream = File.OpenRead(vocabJson);
-        using var mergesStream = File.OpenRead(mergesPath);
-        return CodeGenTokenizer.Create(vocabStream, mergesStream);
+        using var vocab = JsonDocument.Parse(File.ReadAllText(vocabJson));
+        var merges = File.ReadAllLines(mergesPath).Where(line => line.Length > 0 && !line.StartsWith("#version", StringComparison.Ordinal));
+        return CreateByteLevelBpe(vocab.RootElement, merges, addPrefixSpace: false);
     }
 
     private static Tokenizer LoadFromHuggingFaceTokenizerJson(string path)
@@ -437,25 +479,40 @@ internal static class TokenizerFactory
         return null;
     }
 
-    // Byte-level BPE (GPT-2, RoBERTa, ModernBERT): the vocabulary and the merges of tokenizer.json
-    // in the vocab.json and merges.txt forms that CodeGenTokenizer reads.
+    // Byte-level BPE (GPT-2, RoBERTa, ModernBERT): the vocabulary and the merges of tokenizer.json.
     private static Tokenizer LoadByteLevelBpe(JsonElement root, JsonElement model)
     {
         var byteLevel = FindByteLevel(root.GetProperty("pre_tokenizer"))!.Value;
         var addPrefixSpace = byteLevel.TryGetProperty("add_prefix_space", out var aps) && aps.GetBoolean();
 
-        var merges = new StringBuilder();
-        foreach (var merge in model.GetProperty("merges").EnumerateArray())
-        {
-            // Older files write a merge as "a b", newer ones as ["a", "b"].
-            merges.Append(merge.ValueKind == JsonValueKind.Array
-                ? $"{merge[0].GetString()} {merge[1].GetString()}"
-                : merge.GetString()).Append('\n');
-        }
+        // Older files write a merge as "a b", newer ones as ["a", "b"].
+        var merges = model.GetProperty("merges").EnumerateArray()
+            .Select(merge => merge.ValueKind == JsonValueKind.Array ? $"{merge[0].GetString()} {merge[1].GetString()}" : merge.GetString()!);
+        return CreateByteLevelBpe(model.GetProperty("vocab"), merges, addPrefixSpace);
+    }
 
-        using var vocabStream = new MemoryStream(Encoding.UTF8.GetBytes(model.GetProperty("vocab").GetRawText()));
-        using var mergesStream = new MemoryStream(Encoding.UTF8.GetBytes(merges.ToString()));
-        return CodeGenTokenizer.Create(vocabStream, mergesStream, addPrefixSpace, addBeginOfSentence: false, addEndOfSentence: false);
+    // The words of the ByteLevel pre-tokenizer of Hugging Face, the regular expression of GPT-2.
+    private static readonly Regex ByteLevelWords = new(
+        @"'s|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+", RegexOptions.Compiled);
+
+    // A plain byte-level BPE. CodeGenTokenizer is not used: it gives runs of spaces and tabs ids of its own,
+    // which are other tokens for these models.
+    private static Tokenizer CreateByteLevelBpe(JsonElement vocab, IEnumerable<string> merges, bool addPrefixSpace)
+        => BpeTokenizer.Create(new BpeOptions(vocab.EnumerateObject().Select(entry => new KeyValuePair<string, int>(entry.Name, entry.Value.GetInt32())).ToList())
+        {
+            Merges = merges.ToList(),
+            ByteLevel = true,
+            PreTokenizer = new RegexPreTokenizer(ByteLevelWords, null),
+            Normalizer = addPrefixSpace ? new PrefixSpaceNormalizer() : null,
+        });
+
+    // The add_prefix_space of the ByteLevel pre-tokenizer: a space before a text that does not start with one.
+    private sealed class PrefixSpaceNormalizer : Normalizer
+    {
+        public override string Normalize(string original)
+            => original.Length > 0 && original[0] != ' ' ? " " + original : original;
+
+        public override string Normalize(ReadOnlySpan<char> original) => Normalize(original.ToString());
     }
 
     private static Tokenizer LoadUnigram(string path)

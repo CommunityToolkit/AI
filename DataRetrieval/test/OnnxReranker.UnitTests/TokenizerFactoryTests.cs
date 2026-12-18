@@ -43,6 +43,21 @@ public class TokenizerFactoryTests(RerankerModel model)
         Assert.Equal(composed.TokenIds[0], decomposed.TokenIds[0]);
     }
 
+    [Theory]
+    [InlineData("a  b", "x    y", new long[] { 50281, 66, 50276, 67, 50282, 89, 50274, 90, 50282 })]
+    [InlineData("[SEP] text", "tab\t\tend", new long[] { 50281, 50282, 2505, 50282, 8476, 186, 186, 423, 50282 })]
+    [InlineData("one                              two", "end ", new long[] { 50281, 531, 50254, 50272, 9389, 50282, 423, 209, 50282 })]
+    public void MatchesTheAddedTokensOfTokenizerJsonFirst(string query, string passage, long[] ids)
+    {
+        // The ids that Hugging Face tokenizers gives: ModernBERT has tokens of 2 to 24 spaces and special tokens
+        // that are matched in the text before the byte-level BPE, the longest at the leftmost place.
+        var pairs = new TextPairTokenizer(
+            TokenizerFactory.LoadTokenizer(model.TokenizerPath), 64, 50281, 50282,
+            addedTokens: TokenizerFactory.DiscoverAddedTokens(model.TokenizerPath));
+
+        Assert.Equal(ids, pairs.TokenizePairs([query], [passage]).TokenIds[0]);
+    }
+
     private int VocabularyId(string token)
     {
         using var json = JsonDocument.Parse(File.ReadAllText(Path.Combine(model.TokenizerPath, "tokenizer.json")));
