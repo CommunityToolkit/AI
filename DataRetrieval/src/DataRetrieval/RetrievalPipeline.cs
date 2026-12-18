@@ -107,8 +107,8 @@ public sealed class RetrievalPipeline : IDisposable
 
             // Phase 2: Vector search (paradigm-aware)
             var chunksPerVariant = new List<List<RetrievalChunk>>();
-            bool isTreeTraversal = retrievalQuery.Metadata.TryGetValue("search_paradigm", out var paradigm)
-                && "TreeTraversal".Equals(paradigm?.ToString(), StringComparison.OrdinalIgnoreCase);
+            bool isTreeTraversal = retrievalQuery.Metadata.TryGetValue(SearchParadigms.Key, out var paradigm)
+                && SearchParadigms.TreeTraversal.Equals(paradigm?.ToString(), StringComparison.OrdinalIgnoreCase);
             int searchTop = isTreeTraversal ? top * 3 : top;
 
             foreach (string variant in retrievalQuery.Variants)
@@ -167,9 +167,9 @@ public sealed class RetrievalPipeline : IDisposable
             // Tree traversal: group by level and apply top-down selection
             if (isTreeTraversal)
             {
-                int resultsPerLevel = retrievalQuery.Metadata.TryGetValue("results_per_level", out var rpl) && rpl is int r ? r : 3;
+                int resultsPerLevel = retrievalQuery.Metadata.TryGetValue(SearchParadigms.ResultsPerLevelKey, out var rpl) && rpl is int r ? r : 3;
                 allChunks = ApplyTreeTraversal(allChunks, resultsPerLevel, top);
-                rootActivity?.SetTag("rag.search_paradigm", "TreeTraversal");
+                rootActivity?.SetTag("rag.search_paradigm", SearchParadigms.TreeTraversal);
             }
 
             var results = new RetrievalResults { Chunks = allChunks };

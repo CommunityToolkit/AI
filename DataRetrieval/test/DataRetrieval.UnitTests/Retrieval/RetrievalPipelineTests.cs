@@ -181,6 +181,34 @@ public class RetrievalPipelineTests
     }
 
     [Fact]
+    public async Task SearchesTheTreeWhenTheRouterChoosesIt()
+    {
+        var collection = new SearchMapCollection().Map("q", Doc.Of("root", level: 2), Doc.Of("leaf"));
+        using var chat = TestChatClient.WithJsonResponse("""{"paradigm":"tree"}""");
+        using var pipeline = new RetrievalPipeline();
+        pipeline.QueryProcessors.Add(new AdaptiveRouter(chat));
+
+        await pipeline.ProcessAsync(collection, "q", top: 2, contentSelector: Text);
+
+        Assert.Equal(6, Assert.Single(collection.Searches).Top);
+    }
+
+    [Fact]
+    public async Task TreeSearchKeepsTheChoiceOfAnEarlierRouter()
+    {
+        var collection = new SearchMapCollection().Map("q", Doc.Of("root", level: 2), Doc.Of("leaf"));
+        using var chat = TestChatClient.WithJsonResponse("""{"paradigm":"vector"}""");
+        using var pipeline = new RetrievalPipeline();
+        pipeline.QueryProcessors.Add(new AdaptiveRouter(chat));
+        pipeline.QueryProcessors.Add(new TreeSearchRetriever());
+
+        var results = await pipeline.ProcessAsync(collection, "q", top: 2, contentSelector: Text);
+
+        Assert.Equal(2, Assert.Single(collection.Searches).Top);
+        Assert.Equal(["root", "leaf"], results.Chunks.Select(c => c.Content));
+    }
+
+    [Fact]
     public async Task ValidatesTheArguments()
     {
         using var pipeline = new RetrievalPipeline();

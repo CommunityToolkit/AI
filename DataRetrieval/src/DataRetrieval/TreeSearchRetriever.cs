@@ -19,11 +19,18 @@ public class TreeSearchRetriever : RetrievalQueryProcessor
     public int ResultsPerLevel { get; init; } = 3;
 
     /// <inheritdoc/>
+    /// <remarks>
+    /// After an <see cref="AdaptiveRouter"/>, the tree is searched only when the router chooses it.
+    /// </remarks>
     public override Task<RetrievalQuery> ProcessAsync(
         RetrievalQuery query, CancellationToken cancellationToken = default)
     {
-        query.Metadata["search_paradigm"] = "TreeTraversal";
-        query.Metadata["results_per_level"] = ResultsPerLevel;
+        if (!query.Metadata.ContainsKey(SearchParadigms.Key))
+        {
+            query.Metadata[SearchParadigms.Key] = SearchParadigms.TreeTraversal;
+        }
+
+        query.Metadata[SearchParadigms.ResultsPerLevelKey] = ResultsPerLevel;
         return Task.FromResult(query);
     }
 

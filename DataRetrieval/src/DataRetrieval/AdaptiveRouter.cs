@@ -59,10 +59,12 @@ public class AdaptiveRouter : RetrievalQueryProcessor
             var result = JsonSerializer.Deserialize<RouterResponse>(
                 response.Text ?? "{}", JsonDefaults.Options);
 
+            // The categories of the prompt become the paradigms that the pipeline reads.
             paradigm = result?.Paradigm switch
             {
-                "vector" or "tree" or "entity" => result.Paradigm,
-                _ => "vector"
+                "tree" => SearchParadigms.TreeTraversal,
+                "entity" => SearchParadigms.EntityFiltered,
+                _ => SearchParadigms.Vector
             };
 
             if (result?.Reasoning is not null)
@@ -70,10 +72,10 @@ public class AdaptiveRouter : RetrievalQueryProcessor
         }
         catch (JsonException)
         {
-            paradigm = "vector";
+            paradigm = SearchParadigms.Vector;
         }
 
-        query.Metadata["search_paradigm"] = paradigm;
+        query.Metadata[SearchParadigms.Key] = paradigm;
         return query;
     }
 
