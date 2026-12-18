@@ -27,6 +27,18 @@ public class LlmRerankerTests
     }
 
     [Fact]
+    public async Task ProcessAsync_TwoChunksAndMaxResultsOne_KeepsTheChoiceOfTheModel()
+    {
+        using var client = TestChatClient.WithJsonResponse("""{"rankedIndices": [2, 1]}""");
+        var reranker = new LlmReranker(client) { MaxResults = 1 };
+        var (results, query) = CreateResults("chunk1", "chunk2");
+
+        var output = await reranker.ProcessAsync(results, query);
+
+        Assert.Equal("chunk2", Assert.Single(output.Chunks).Content);
+    }
+
+    [Fact]
     public async Task ProcessAsync_ReranksBasedOnLlmResponse()
     {
         using var client = TestChatClient.WithJsonResponse("""{"rankedIndices": [3, 1, 2]}""");
