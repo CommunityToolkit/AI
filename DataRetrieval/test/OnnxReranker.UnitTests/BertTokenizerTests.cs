@@ -11,7 +11,7 @@ namespace CommunityToolkit.DataRetrieval.OnnxReranker.UnitTests;
 /// </summary>
 public class BertTokenizerTests
 {
-    private const string Vocabulary = "[PAD]\n[UNK]\n[CLS]\n[SEP]\n[MASK]\ncafe\nhello\n";
+    private const string Vocabulary = "[PAD]\n[UNK]\n[CLS]\n[SEP]\n[MASK]\ncafe\nhello\na\nb\nc\n=\n+\nx\ny\n≤\n中\n文\n";
 
     [Theory]
     [InlineData("""{ "tokenizer_class": "BertTokenizer" }""", "Hello Café", "hello cafe")]
@@ -39,6 +39,35 @@ public class BertTokenizerTests
         Assert.Equal(tokens, Tokens(text, ("tokenizer.json", tokenizerJson)));
     }
 
+    [Theory]
+    [InlineData("a\nb\r\nc", "a b c")]
+    [InlineData("hello\tcafe", "hello cafe")]
+    [InlineData("a=b + c", "a = b + c")]
+    [InlineData("hello 🚀 cafe", "hello [UNK] cafe")]
+    [InlineData("x ≤ y", "x ≤ y")]
+    [InlineData("x≤y", "[UNK]")]
+    [InlineData("中文cafe", "中 文 cafe")]
+    [InlineData("zero\u200bwidth", "[UNK]")]
+    [InlineData("a\u00a0b", "a b")]
+    public void SplitsTheWordsAsHuggingFaceTokenizers(string text, string tokens)
+    {
+        // As the BertNormalizer and the BertPreTokenizer of Hugging Face: white space separates words and control
+        // characters go, ASCII and Unicode punctuation stand alone, other symbols stay in their words, and
+        // Chinese characters stand alone.
+        Assert.Equal(tokens, Tokens(text, ("vocab.txt", Vocabulary), ("tokenizer_config.json", """{ "tokenizer_class": "BertTokenizer" }""")));
+    }
+
+    [Fact]
+    public void MatchesTheSpecialTokensWrittenInTheText()
+    {
+        // [SEP] in a text is the special token, not "[", "sep" and "]", as in transformers.
+        var ids = InFolder([("vocab.txt", Vocabulary)], folder => new TextPairTokenizer(
+            TokenizerFactory.LoadTokenizer(folder), 64, 2, 3, addedTokens: TokenizerFactory.DiscoverAddedTokens(folder))
+            .TokenizePairs(["hello [SEP] cafe"], ["a"]).TokenIds[0]);
+
+        Assert.Equal(new long[] { 2, 6, 3, 5, 3, 7, 3 }, ids);
+    }
+
     [Fact]
     public void ReadsAVocabularyAloneAsUncased()
     {
@@ -46,6 +75,9 @@ public class BertTokenizerTests
     }
 
     private static string Tokens(string text, params (string Name, string Content)[] files)
+        => InFolder(files, folder => string.Join(" ", TokenizerFactory.LoadTokenizer(folder).EncodeToTokens(text, out _).Select(t => t.Value)));
+
+    private static T InFolder<T>((string Name, string Content)[] files, Func<string, T> use)
     {
         string folder = Path.Combine(Path.GetTempPath(), "dataretrieval-bert-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
@@ -56,7 +88,7 @@ public class BertTokenizerTests
                 File.WriteAllText(Path.Combine(folder, name), content);
             }
 
-            return string.Join(" ", TokenizerFactory.LoadTokenizer(folder).EncodeToTokens(text, out _).Select(t => t.Value));
+            return use(folder);
         }
         finally
         {

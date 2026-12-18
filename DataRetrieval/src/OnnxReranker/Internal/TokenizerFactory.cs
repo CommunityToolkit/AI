@@ -254,6 +254,22 @@ internal static class TokenizerFactory
             }
         }
 
+        // A BERT vocabulary without added tokens in the files: its special tokens, as transformers has them.
+        var vocabTxt = Path.Combine(directory, "vocab.txt");
+        if (File.Exists(vocabTxt))
+        {
+            var ids = new Dictionary<string, int>();
+            int id = 0;
+            foreach (var line in File.ReadLines(vocabTxt))
+            {
+                if (!ids.ContainsKey(line))
+                    ids[line] = id;
+                id++;
+            }
+
+            return [.. new[] { "[PAD]", "[UNK]", "[CLS]", "[SEP]", "[MASK]" }.Where(ids.ContainsKey).Select(token => new AddedToken(token, ids[token]))];
+        }
+
         return [];
     }
 
@@ -444,10 +460,32 @@ internal static class TokenizerFactory
         // stripped when lower-casing unless strip_accents says otherwise.
         bool lowerCase = OptionalBoolean(config, "do_lower_case") ?? true;
         bool stripAccents = OptionalBoolean(config, "strip_accents") ?? lowerCase;
+        bool chineseCharacters = OptionalBoolean(config, "tokenize_chinese_chars") ?? true;
 
         using var stream = File.OpenRead(vocabPath);
-        return BertTokenizer.Create(stream, new BertOptions { LowerCaseBeforeTokenization = lowerCase, RemoveNonSpacingMarks = stripAccents });
+        return CreateWordPiece(
+            stream, new BertTextNormalizer(cleanText: true, chineseCharacters, stripAccents, lowerCase), TokenText(config, "unk_token") ?? "[UNK]");
     }
+
+    // A BERT tokenizer with the BertNormalizer and the BertPreTokenizer of Hugging Face tokenizers. BertTokenizer of
+    // Microsoft.ML.Tokenizers is not used: it drops symbols such as "=", "+" and emoji, and it joins the words
+    // around a tab or a new line.
+    private static Tokenizer CreateWordPiece(Stream vocab, BertTextNormalizer normalizer, string unknownToken, string prefix = "##", int maxInputCharsPerWord = 100)
+        => WordPieceTokenizer.Create(vocab, new WordPieceOptions
+        {
+            Normalizer = normalizer,
+            PreTokenizer = new BertWordSplitter(),
+            UnknownToken = unknownToken,
+            ContinuingSubwordPrefix = prefix,
+            MaxInputCharsPerWord = maxInputCharsPerWord,
+        });
+
+    // A token of tokenizer_config.json, written as a string or as an added token with its content.
+    private static string? TokenText(JsonElement config, string name)
+        => !config.TryGetProperty(name, out var token) ? null
+            : token.ValueKind == JsonValueKind.String ? token.GetString()
+            : token.ValueKind == JsonValueKind.Object && token.TryGetProperty("content", out var content) ? content.GetString()
+            : null;
 
     // A JSON true or false; null when the property is missing or null.
     private static bool? OptionalBoolean(JsonElement element, string name)
@@ -612,9 +650,16 @@ internal static class TokenizerFactory
         var normalizer = root.TryGetProperty("normalizer", out var n) ? n : default;
         bool lowerCase = OptionalBoolean(normalizer, "lowercase") ?? true;
         bool stripAccents = OptionalBoolean(normalizer, "strip_accents") ?? lowerCase;
+        bool cleanText = OptionalBoolean(normalizer, "clean_text") ?? true;
+        bool chineseCharacters = OptionalBoolean(normalizer, "handle_chinese_chars") ?? true;
 
         using var stream = new MemoryStream(Encoding.UTF8.GetBytes(vocab.ToString()));
-        return BertTokenizer.Create(stream, new BertOptions { LowerCaseBeforeTokenization = lowerCase, RemoveNonSpacingMarks = stripAccents });
+        return CreateWordPiece(
+            stream,
+            new BertTextNormalizer(cleanText, chineseCharacters, stripAccents, lowerCase),
+            model.TryGetProperty("unk_token", out var unknown) && unknown.GetString() is { Length: > 0 } unknownToken ? unknownToken : "[UNK]",
+            model.TryGetProperty("continuing_subword_prefix", out var prefix) && prefix.GetString() is { } prefixText ? prefixText : "##",
+            model.TryGetProperty("max_input_chars_per_word", out var max) && max.ValueKind == JsonValueKind.Number ? max.GetInt32() : 100);
     }
 
     private static Tokenizer LoadFromVocabFile(string path)
@@ -627,7 +672,7 @@ internal static class TokenizerFactory
         return ext switch
         {
             // The defaults of the BertTokenizer of transformers: lower-cased, with the accents stripped.
-            ".txt" => BertTokenizer.Create(stream, new BertOptions { LowerCaseBeforeTokenization = true, RemoveNonSpacingMarks = true }),
+            ".txt" => CreateWordPiece(stream, new BertTextNormalizer(cleanText: true, handleChineseChars: true, stripAccents: true, lowerCase: true), "[UNK]"),
             // Without the beginning-of-sentence token: the pair tokenizer adds the special tokens itself.
             ".model" => SentencePieceTokenizer.Create(stream, addBeginningOfSentence: false, addEndOfSentence: false),
             _ => throw new NotSupportedException(
