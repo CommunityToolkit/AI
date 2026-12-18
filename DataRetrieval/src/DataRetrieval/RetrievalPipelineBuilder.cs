@@ -17,6 +17,9 @@ public class RetrievalPipelineBuilder
     internal List<Func<IServiceProvider, RetrievalResultProcessor>> ResultProcessorFactories { get; } = [];
     internal IServiceCollection? Services { get; set; }
 
+    // The service key of the pipeline of this builder.
+    internal object PipelineKey { get; } = new();
+
     /// <summary>Adds a query processor resolved from DI via <see cref="ActivatorUtilities"/>.</summary>
     public RetrievalPipelineBuilder UseQueryProcessor<T>() where T : RetrievalQueryProcessor
     {
@@ -142,7 +145,7 @@ public class RetrievalPipelineBuilder
 
         Services.AddSingleton<IRetriever>(sp =>
         {
-            var pipeline = sp.GetRequiredService<RetrievalPipeline>();
+            var pipeline = sp.GetRequiredKeyedService<RetrievalPipeline>(PipelineKey);
             var collection = collectionFactory(sp);
             return pipeline.AsRetriever(collection, contentSelector);
         });

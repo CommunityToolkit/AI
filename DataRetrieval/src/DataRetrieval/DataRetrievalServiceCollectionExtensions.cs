@@ -25,37 +25,23 @@ public static class DataRetrievalServiceCollectionExtensions
     /// </example>
     public static RetrievalPipelineBuilder AddRetrievalPipeline(
         this IServiceCollection services)
-    {
-        var pipelineBuilder = new RetrievalPipelineBuilder { Services = services };
-
-        services.AddSingleton(sp =>
-        {
-            var loggerFactory = sp.GetService<ILoggerFactory>();
-            var pipeline = new RetrievalPipeline(loggerFactory: loggerFactory);
-
-            foreach (var factory in pipelineBuilder.QueryProcessorFactories)
-                pipeline.QueryProcessors.Add(factory(sp));
-
-            foreach (var factory in pipelineBuilder.ResultProcessorFactories)
-                pipeline.ResultProcessors.Add(factory(sp));
-
-            return pipeline;
-        });
-
-        return pipelineBuilder;
-    }
+        => services.AddRetrievalPipeline(sp => new RetrievalPipeline(loggerFactory: sp.GetService<ILoggerFactory>()));
 
     /// <summary>
     /// Registers a <see cref="RetrievalPipeline"/> singleton using a custom factory and returns a
     /// <see cref="RetrievalPipelineBuilder"/> for composing processors on top.
     /// </summary>
+    /// <remarks>
+    /// Each builder has its own pipeline, which its <see cref="RetrievalPipelineBuilder.AsRetriever{TKey, TRecord}"/>
+    /// uses. With several builders, <see cref="RetrievalPipeline"/> resolves the pipeline of the last one.
+    /// </remarks>
     public static RetrievalPipelineBuilder AddRetrievalPipeline(
         this IServiceCollection services,
         Func<IServiceProvider, RetrievalPipeline> pipelineFactory)
     {
         var pipelineBuilder = new RetrievalPipelineBuilder { Services = services };
 
-        services.AddSingleton(sp =>
+        services.AddKeyedSingleton(pipelineBuilder.PipelineKey, (sp, _) =>
         {
             var pipeline = pipelineFactory(sp);
 
@@ -67,6 +53,7 @@ public static class DataRetrievalServiceCollectionExtensions
 
             return pipeline;
         });
+        services.AddSingleton(sp => sp.GetRequiredKeyedService<RetrievalPipeline>(pipelineBuilder.PipelineKey));
 
         return pipelineBuilder;
     }
