@@ -26,6 +26,27 @@ public class SentencePieceTokenizerTests(TokenizerFiles files)
     }
 
     [Fact]
+    public void TakesThePairTemplateOfTokenizerJsonNextToAConfigurationOfAnotherClass()
+    {
+        // Newer configurations name the generic class TokenizersBackend: the two separators of XLM-RoBERTa are in
+        // the post_processor of tokenizer.json.
+        string folder = TokenizerFiles.CopyOf(files.XlmRoberta, "tokenizer.json");
+        try
+        {
+            File.WriteAllText(
+                Path.Combine(folder, "tokenizer_config.json"),
+                """{ "tokenizer_class": "TokenizersBackend", "cls_token": "<s>", "sep_token": "</s>" }""");
+
+            Assert.Equal(((int?)0, (int?)2, true), TokenizerFactory.DiscoverSpecialTokens(folder));
+            Assert.Equal(new long[] { 0, 35378, 8999, 2, 2, 35378, 2 }, PairTokenizer(folder).TokenizePairs(["Hello world"], ["Hello"]).TokenIds[0]);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
     public void RefusesTheSentencePieceModelOfXlmRobertaWithoutTokenizerJson()
     {
         string folder = TokenizerFiles.CopyOf(files.XlmRoberta, "tokenizer_config.json", "sentencepiece.bpe.model");

@@ -92,7 +92,12 @@ internal static class TokenizerFactory
         int? bosId = DecoderId(root, clsText) ?? FileTokenId(directory, clsText, readsVocabTxt) ?? defaultBos;
         int? sepId = DecoderId(root, sepText) ?? FileTokenId(directory, sepText, readsVocabTxt) ?? defaultSepId;
 
-        bool doubleSep = tokenizerClass is "RobertaTokenizer" or "GPT2Tokenizer" or "XLMRobertaTokenizer";
+        // The pair template of a tokenizer.json next to the configuration says how many separators go between the
+        // texts, also for classes this factory doesn't know, such as TokenizersBackend; the class says it otherwise.
+        var tokenizerJsonPair = DiscoverSpecialTokensFromTokenizerJson(Path.Combine(directory, "tokenizer.json"));
+        bool doubleSep = tokenizerJsonPair.BosTokenId != null && tokenizerJsonPair.SepTokenId != null
+            ? tokenizerJsonPair.DoubleSeparator
+            : tokenizerClass is "RobertaTokenizer" or "GPT2Tokenizer" or "XLMRobertaTokenizer";
 
         return (bosId, sepId, doubleSep);
     }
@@ -577,16 +582,9 @@ internal static class TokenizerFactory
         return CreateByteLevelBpe(vocab.RootElement, merges, addPrefixSpace: false);
     }
 
+    // A vocab.txt next to tokenizer.json is not read: it has neither the normalizer nor the added tokens.
     private static Tokenizer LoadFromHuggingFaceTokenizerJson(string path)
     {
-        var directory = Path.GetDirectoryName(path);
-        if (directory != null)
-        {
-            var vocabTxt = Path.Combine(directory, "vocab.txt");
-            if (File.Exists(vocabTxt))
-                return LoadFromVocabFile(vocabTxt);
-        }
-
         using var doc = JsonDocument.Parse(File.ReadAllText(path));
         var root = doc.RootElement;
         var model = root.GetProperty("model");

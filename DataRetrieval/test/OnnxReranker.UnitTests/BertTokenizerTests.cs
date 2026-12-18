@@ -74,6 +74,25 @@ public class BertTokenizerTests
         Assert.Equal("hello cafe", Tokens("Hello Café", ("vocab.txt", Vocabulary)));
     }
 
+    [Fact]
+    public void ReadsTokenizerJsonAlsoWithAVocabTxtNextToIt()
+    {
+        // The cased normalizer of tokenizer.json, not the uncased default of a vocab.txt alone.
+        const string TokenizerJson = """
+            {
+              "normalizer": { "type": "BertNormalizer", "lowercase": false, "strip_accents": false },
+              "model": { "type": "WordPiece", "unk_token": "[UNK]",
+                "vocab": { "[PAD]": 0, "[UNK]": 1, "[CLS]": 2, "[SEP]": 3, "[MASK]": 4, "Hello": 5, "hello": 6 } }
+            }
+            """;
+
+        var ids = InFolder(
+            [("tokenizer.json", TokenizerJson), ("vocab.txt", "[PAD]\n[UNK]\n[CLS]\n[SEP]\n[MASK]\nHello\nhello\n")],
+            folder => TokenizerFactory.LoadTokenizer(Path.Combine(folder, "tokenizer.json")).EncodeToIds("Hello"));
+
+        Assert.Equal([5], ids);
+    }
+
     [Theory]
     [InlineData(true, false)]
     [InlineData(false, false)]
