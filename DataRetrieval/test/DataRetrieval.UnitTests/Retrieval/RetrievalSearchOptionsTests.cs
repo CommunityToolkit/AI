@@ -42,6 +42,22 @@ public class RetrievalSearchOptionsTests
     }
 
     [Fact]
+    public async Task UseHybridSearch_SearchesByVectorWhenTheCollectionDoesNotOfferIt()
+    {
+        var collection = new HybridSearchMapCollection { OffersHybridSearch = false }
+            .Map("reset the password", Doc.Of("vector result"))
+            .MapHybrid("reset the password", Doc.Of("hybrid result"));
+        using var pipeline = new RetrievalPipeline();
+
+        var results = await pipeline.ProcessAsync(
+            collection, "reset the password", contentSelector: Text,
+            searchOptions: new RetrievalSearchOptions<Doc> { UseHybridSearch = true });
+
+        Assert.Equal(["vector result"], results.Chunks.Select(c => c.Content));
+        Assert.Empty(collection.HybridSearches);
+    }
+
+    [Fact]
     public async Task UseHybridSearch_KeepsTheDigitsOfTheWords()
     {
         var collection = new HybridSearchMapCollection().MapHybrid("error 404 in v2.1", Doc.Of("hybrid result"));

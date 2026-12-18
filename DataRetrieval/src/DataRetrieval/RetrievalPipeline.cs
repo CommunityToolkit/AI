@@ -111,13 +111,19 @@ public sealed class RetrievalPipeline : IDisposable
                 && SearchParadigms.TreeTraversal.Equals(paradigm?.ToString(), StringComparison.OrdinalIgnoreCase);
             int searchTop = isTreeTraversal ? top * 3 : top;
 
+            // A collection can implement the hybrid search and not offer it, as Chroma and Milvus do without a
+            // full-text indexed property: GetService tells.
+            var hybrid = searchOptions?.UseHybridSearch == true
+                ? collection.GetService(typeof(IKeywordHybridSearchable<TRecord>)) as IKeywordHybridSearchable<TRecord>
+                : null;
+
             foreach (string variant in retrievalQuery.Variants)
             {
                 _logger?.SearchingVariant(variant.Length > 80 ? variant[..80] : variant);
-                var searchResults = searchOptions?.UseHybridSearch == true && collection is IKeywordHybridSearchable<TRecord> hybrid
+                var searchResults = hybrid is not null
                     ? hybrid.HybridSearchAsync(
                         variant,
-                        searchOptions.KeywordSelector?.Invoke(variant) ?? Keywords(variant),
+                        searchOptions!.KeywordSelector?.Invoke(variant) ?? Keywords(variant),
                         searchTop,
                         new HybridSearchOptions<TRecord> { Filter = searchOptions.Filter },
                         cancellationToken)
