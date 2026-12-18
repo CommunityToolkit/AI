@@ -161,7 +161,7 @@ public class SpeculativeRagOrchestrator
             return JsonSerializer.Deserialize<VerificationResponse>(
                 response.Text ?? "{}", JsonDefaults.Options) ?? new VerificationResponse();
         }
-        catch
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             return new VerificationResponse { BestDraftIndex = 1, Confidence = 0.5, Reasoning = "verification failed" };
         }

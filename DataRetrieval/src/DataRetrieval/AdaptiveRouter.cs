@@ -68,7 +68,7 @@ public class AdaptiveRouter : RetrievalQueryProcessor
             if (result?.Reasoning is not null)
                 query.Metadata["router_reasoning"] = result.Reasoning;
         }
-        catch
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             paradigm = "vector";
         }

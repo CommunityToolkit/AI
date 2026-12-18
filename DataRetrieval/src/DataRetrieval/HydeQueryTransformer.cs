@@ -45,7 +45,7 @@ public class HydeQueryTransformer : RetrievalQueryProcessor
             var response = await _chatClient.GetResponseAsync(prompt, options, cancellationToken);
             hypothetical = (response.Text ?? "").Trim();
         }
-        catch
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             return query;
         }

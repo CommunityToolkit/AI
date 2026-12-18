@@ -84,7 +84,7 @@ public class CragValidator : RetrievalResultProcessor
             if (result?.Reasoning is not null)
                 results.Metadata["crag_reasoning"] = result.Reasoning;
         }
-        catch
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             score = 3;
         }
