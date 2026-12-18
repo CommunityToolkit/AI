@@ -7,7 +7,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.VectorData;
 using Microsoft.Shared.Diagnostics;
 
-namespace Microsoft.Extensions.DataRetrieval;
+namespace CommunityToolkit.DataRetrieval;
 
 /// <summary>
 /// An <see cref="IRetriever"/> implementation that retrieves results from a

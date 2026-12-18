@@ -1,5 +1,4 @@
 using CommunityToolkit.DataRetrieval.OnnxReranker.Internal;
-using Microsoft.Extensions.DataRetrieval;
 using Microsoft.ML.Tokenizers;
 
 namespace CommunityToolkit.DataRetrieval.OnnxReranker;
@@ -114,7 +113,14 @@ public class CrossEncoderReranker : RetrievalResultProcessor, IReranker, IDispos
 
     private void EnsureInitialized()
     {
+#if NET
         ObjectDisposedException.ThrowIf(_disposed, this);
+#else
+        if (_disposed)
+        {
+            throw new ObjectDisposedException(GetType().FullName);
+        }
+#endif
 
         if (_session != null && _pairTokenizer != null)
             return;

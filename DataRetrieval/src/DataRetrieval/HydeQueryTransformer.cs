@@ -1,5 +1,4 @@
 using Microsoft.Extensions.AI;
-using Microsoft.Extensions.DataRetrieval;
 
 namespace CommunityToolkit.DataRetrieval;
 

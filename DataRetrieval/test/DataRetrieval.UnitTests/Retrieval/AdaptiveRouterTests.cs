@@ -1,4 +1,3 @@
-using Microsoft.Extensions.DataRetrieval;
 using CommunityToolkit.DataRetrieval.UnitTests.Utils;
 
 namespace CommunityToolkit.DataRetrieval.UnitTests.Retrieval;

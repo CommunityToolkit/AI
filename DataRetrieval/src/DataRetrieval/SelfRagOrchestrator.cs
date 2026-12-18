@@ -3,7 +3,6 @@ using System.Text.Json.Serialization;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.VectorData;
-using Microsoft.Extensions.DataRetrieval;
 
 namespace CommunityToolkit.DataRetrieval;
 
@@ -173,8 +172,8 @@ public class SelfRagOrchestrator
                 response.Text ?? "{}", JsonDefaults.Options);
 
             return (
-                Math.Clamp(result?.Relevance ?? 3, 1, 5),
-                Math.Clamp(result?.Faithfulness ?? 3, 1, 5),
+                Math.Min(Math.Max(result?.Relevance ?? 3, 1), 5),
+                Math.Min(Math.Max(result?.Faithfulness ?? 3, 1), 5),
                 result?.Critique ?? "");
         }
         catch

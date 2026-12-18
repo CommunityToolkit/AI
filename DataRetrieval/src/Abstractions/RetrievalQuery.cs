@@ -3,7 +3,7 @@
 
 using System.Collections.Generic;
 
-namespace Microsoft.Extensions.DataRetrieval;
+namespace CommunityToolkit.DataRetrieval;
 
 /// <summary>
 /// Represents a retrieval query with optional expanded variants and metadata.

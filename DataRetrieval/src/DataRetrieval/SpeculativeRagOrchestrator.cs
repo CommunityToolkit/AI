@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.AI;
@@ -84,9 +85,9 @@ public class SpeculativeRagOrchestrator
             };
         }).ToArray();
 
-        var startTime = Environment.TickCount64;
+        var stopwatch = Stopwatch.StartNew();
         var drafts = await Task.WhenAll(draftTasks);
-        var parallelMs = Environment.TickCount64 - startTime;
+        var parallelMs = stopwatch.ElapsedMilliseconds;
 
         _logger?.LogInformation(
             "Speculative RAG: {Count} drafts generated in {Ms}ms (parallel)",

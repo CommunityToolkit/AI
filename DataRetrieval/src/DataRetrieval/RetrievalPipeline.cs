@@ -11,9 +11,9 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.VectorData;
 using Microsoft.Shared.Diagnostics;
-using static Microsoft.Extensions.DataRetrieval.DiagnosticsConstants;
+using static CommunityToolkit.DataRetrieval.DiagnosticsConstants;
 
-namespace Microsoft.Extensions.DataRetrieval;
+namespace CommunityToolkit.DataRetrieval;
 
 #pragma warning disable IDE0058 // Expression value is never used
 #pragma warning disable IDE0063 // Use simple 'using' statement

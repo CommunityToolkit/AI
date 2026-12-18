@@ -4,7 +4,7 @@
 using System;
 using Microsoft.Extensions.VectorData;
 
-namespace Microsoft.Extensions.DataRetrieval;
+namespace CommunityToolkit.DataRetrieval;
 
 /// <summary>
 /// Extension methods for <see cref="RetrievalPipeline"/>.

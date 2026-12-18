@@ -35,6 +35,15 @@
     <PackageVersion Include="PdfPig" Version="0.1.16" />
   </ItemGroup>
 
+  <ItemGroup Label="DataRetrieval" Condition="'$(DataRetrievalBuild)' == 'true'">
+    <PackageVersion Include="Microsoft.Bcl.Memory" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.16" />
+    <PackageVersion Include="System.Diagnostics.DiagnosticSource" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.ML.OnnxRuntime" Version="1.32.0" />
+    <PackageVersion Include="Microsoft.ML.OnnxRuntime.Managed" Version="1.32.0" />
+    <PackageVersion Include="Microsoft.ML.Tokenizers" Version="3.0.0" />
+  </ItemGroup>
+
   <ItemGroup Label="Build">
     <PackageVersion Include="Microsoft.SourceLink.GitHub" Version="10.0.401" />
   </ItemGroup>

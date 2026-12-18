@@ -5,7 +5,7 @@ using Microsoft.Extensions.Logging;
 
 #pragma warning disable S109 // Magic numbers should not be used
 
-namespace Microsoft.Extensions.DataRetrieval
+namespace CommunityToolkit.DataRetrieval
 {
     internal static partial class Log
     {

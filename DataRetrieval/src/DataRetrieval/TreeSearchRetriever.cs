@@ -1,4 +1,3 @@
-using Microsoft.Extensions.DataRetrieval;
 using Microsoft.Extensions.VectorData;
 
 namespace CommunityToolkit.DataRetrieval;
