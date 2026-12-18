@@ -1,40 +1,25 @@
-# Microsoft.Extensions.DataRetrieval.Abstractions
+# CommunityToolkit.DataRetrieval.Abstractions
 
-Abstractions for building composable retrieval pipelines in .NET RAG (Retrieval-Augmented Generation) applications. The retrieval abstractions are the symmetric counterpart to [`Microsoft.Extensions.DataIngestion`](../Microsoft.Extensions.DataIngestion.Abstractions/) — ingestion writes data in, retrieval reads relevant data out.
+Abstractions for retrieval pipelines in RAG applications: `RetrievalQuery`, `RetrievalChunk`,
+`RetrievalResults`, the base classes of query and result processors, `IReranker` and `IRetriever`.
 
-## Core Types
+They were proposed for `Microsoft.Extensions.DataRetrieval.Abstractions` in
+[dotnet/extensions#7507](https://github.com/dotnet/extensions/issues/7507) and are incubated in the
+AI Community Toolkit until they have a home in dotnet/extensions. A library that implements a
+processor, a re-ranker or a retriever needs only this package; applications use
+[CommunityToolkit.DataRetrieval](https://www.nuget.org/packages/CommunityToolkit.DataRetrieval).
 
-| Type | Description |
-|------|-------------|
-| `RetrievalQuery` | Query text with support for variants (multi-query expansion) and metadata for inter-processor communication. |
-| `RetrievalChunk` | A single retrieved chunk with content, relevance score, and record metadata. |
-| `RetrievalResults` | Collection of retrieved chunks with pipeline-level metadata (e.g., CRAG scores, reranking info). |
-| `RetrievalQueryProcessor` | Abstract base class for pre-search processors (query expansion, HyDE, adaptive routing). |
-| `RetrievalResultProcessor` | Abstract base class for post-search processors (re-ranking, CRAG quality gating). |
-| `IReranker` | Interface for re-ranking strategies (LLM-based, cross-encoder, ONNX models). |
+## Install
 
-## Which package to reference
-
-Libraries that provide implementations of the abstractions (e.g., custom query processors, re-rankers) should reference only `Microsoft.Extensions.DataRetrieval.Abstractions`.
-
-Applications that need the full pipeline orchestrator (`RetrievalPipeline`) should reference `Microsoft.Extensions.DataRetrieval` instead (which itself references the abstractions).
-
-## Install the package
-
-From the command-line:
-
-```console
-dotnet add package Microsoft.Extensions.DataRetrieval.Abstractions --prerelease
+```shell
+dotnet add package CommunityToolkit.DataRetrieval.Abstractions --prerelease
 ```
 
-Or directly in the C# project file:
+The APIs are experimental and emit `CTDR0001`; see the
+[data retrieval guide](https://github.com/CommunityToolkit/AI/blob/main/DataRetrieval/README.md#experimental-api-diagnostics).
+The package targets .NET Standard 2.0 and .NET 10.
 
-```xml
-<ItemGroup>
-  <PackageReference Include="Microsoft.Extensions.DataRetrieval.Abstractions" Version="[CURRENTVERSION]" />
-</ItemGroup>
-```
+## Feedback and license
 
-## Feedback & Contributing
-
-We welcome feedback and contributions in [our GitHub repo](https://github.com/dotnet/extensions).
+Feedback and contributions are welcome in [the AI Community Toolkit repository](https://github.com/CommunityToolkit/AI).
+The package is licensed under the MIT license.

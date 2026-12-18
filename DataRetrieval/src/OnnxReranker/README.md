@@ -1,0 +1,44 @@
+# CommunityToolkit.DataRetrieval.OnnxReranker
+
+`CrossEncoderReranker` re-ranks retrieval results with a local ONNX cross-encoder, without calls to
+an LLM or a hosted service. It implements `IReranker`, and it is also a result processor of a
+retrieval pipeline.
+
+## Install
+
+```shell
+dotnet add package CommunityToolkit.DataRetrieval.OnnxReranker --prerelease
+dotnet add package Microsoft.ML.OnnxRuntime
+```
+
+The package references `Microsoft.ML.OnnxRuntime.Managed`; the application references the native
+runtime it wants, for example `Microsoft.ML.OnnxRuntime` for the CPU.
+
+```csharp
+using var reranker = new CrossEncoderReranker(new CrossEncoderRerankerOptions
+{
+    ModelPath = "models/rerank-mini-32m/onnx/model_int8.onnx",
+    TokenizerPath = "models/rerank-mini-32m",
+});
+
+IReadOnlyList<RetrievalChunk> reranked = await reranker.RerankAsync("How do I reset my password?", chunks);
+```
+
+- The score of the cross-encoder goes in `RetrievalChunk.RerankScore`; `RetrievalChunk.Score` keeps
+  the score of the search.
+- `TokenizerPath` is the folder of the model, with a `tokenizer_config.json`, or a vocabulary file.
+  BERT (WordPiece), SentencePiece, byte-level BPE and `tokenizer.json` files are read.
+- A pair longer than `MaxTokenLength` (512) loses tokens from its longer text first; the separators stay.
+- `BatchSize` is 1: with a quantized model, the padding of a batch changes the scores of the shorter
+  pairs. A larger batch can be faster with a full-precision model on a GPU.
+- Check the license of the model and of its training data: some cross-encoders are trained on
+  MS MARCO, whose terms allow non-commercial research only.
+
+The APIs are experimental and emit `CTDR0001`; see the
+[data retrieval guide](https://github.com/CommunityToolkit/AI/blob/main/DataRetrieval/README.md#experimental-api-diagnostics).
+The package targets .NET Standard 2.0 and .NET 10.
+
+## Feedback and license
+
+Feedback and contributions are welcome in [the AI Community Toolkit repository](https://github.com/CommunityToolkit/AI).
+The package is licensed under the MIT license.
