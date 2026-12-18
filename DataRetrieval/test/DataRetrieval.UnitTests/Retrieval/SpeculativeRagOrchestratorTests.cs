@@ -130,6 +130,28 @@ public class SpeculativeRagOrchestratorTests
     }
 
     [Fact]
+    public async Task GenerateAsync_IndexOfNoDraft_FallsBackToFirstDraft()
+    {
+        // The answer is valid JSON, but there is no draft 99: the result is the first draft, with its index.
+        int draft = 0;
+        using var drafter = new TestChatClient
+        {
+            GetResponseAsyncCallback = (_, _, _) =>
+                Task.FromResult(new Microsoft.Extensions.AI.ChatResponse(
+                    new Microsoft.Extensions.AI.ChatMessage(Microsoft.Extensions.AI.ChatRole.Assistant, $"draft {Interlocked.Increment(ref draft)}"))),
+        };
+        using var verifier = TestChatClient.WithJsonResponse("""{"bestDraftIndex": 99, "confidence": 0.8, "reasoning": "draft 99"}""");
+        var collection = new SearchMapCollection().Map("q", Doc.Of("a"), Doc.Of("b"), Doc.Of("c"));
+
+        var result = await new SpeculativeRagOrchestrator(drafter, verifier).GenerateAsync(collection, "q", d => d.Text);
+
+        Assert.Equal(result.Drafts[0].Text, result.Answer);
+        Assert.Equal(result.Drafts[0].Index, result.BestDraftIndex);
+        Assert.Equal(0.5, result.Confidence);
+        Assert.Equal("verification failed", result.VerificationReasoning);
+    }
+
+    [Fact]
     public async Task GenerateAsync_VerifierServiceError_Throws()
     {
         using var drafter = TestChatClient.WithJsonResponse("A draft.");
