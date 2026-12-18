@@ -143,7 +143,8 @@ public class CrossEncoderReranker : RetrievalResultProcessor, IReranker, IDispos
                     "or a recognized tokenizer_class.");
 
             _pairTokenizer = new TextPairTokenizer(
-                tokenizer, _options.MaxTokenLength, bosId.Value, sepId.Value, doubleSep);
+                tokenizer, _options.MaxTokenLength, bosId.Value, sepId.Value, doubleSep,
+                TokenizerFactory.DiscoverNormalization(_options.TokenizerPath));
 
             _session = new OnnxModelSession(
                 _options.ModelPath, _options.GpuDeviceId, _options.FallbackToCpu, _options.PreferredOutputNames);

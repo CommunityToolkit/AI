@@ -1,6 +1,7 @@
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
+using System.Text;
 using System.Text.Json;
 using Microsoft.ML.Tokenizers;
 
@@ -97,12 +98,81 @@ internal static class TokenizerFactory
             sepId ??= defaultSep;
         }
 
+        // Newer configurations (for example tokenizer_class "TokenizersBackend") may have no
+        // added_tokens_decoder: the ids of the special tokens are then in tokenizer.json.
+        var tokenizerJsonPath = Path.Combine(Path.GetDirectoryName(configPath) ?? string.Empty, "tokenizer.json");
+        if ((bosId == null || sepId == null) && File.Exists(tokenizerJsonPath))
+        {
+            using var tokenizerJson = JsonDocument.Parse(File.ReadAllText(tokenizerJsonPath));
+            bosId ??= FindAddedTokenId(tokenizerJson.RootElement, clsTokenStr);
+            sepId ??= FindAddedTokenId(tokenizerJson.RootElement, sepTokenStr);
+        }
+
         var tokClass = root.TryGetProperty("tokenizer_class", out var t) ? t.GetString() ?? "" : "";
         if (tokClass.EndsWith("Fast", StringComparison.Ordinal))
             tokClass = tokClass[..^4];
         bool doubleSep = tokClass is "RobertaTokenizer" or "GPT2Tokenizer" or "XLMRobertaTokenizer";
 
         return (bosId, sepId, doubleSep);
+    }
+
+    /// <summary>
+    /// Returns the Unicode normalization that the "normalizer" of a tokenizer.json applies, when the
+    /// tokenizer created from it does not apply it by itself (byte-level BPE).
+    /// </summary>
+    public static NormalizationForm? DiscoverNormalization(string tokenizerPath)
+    {
+        var path = Directory.Exists(tokenizerPath) ? Path.Combine(tokenizerPath, "tokenizer.json") : tokenizerPath;
+        if (!File.Exists(path) || !Path.GetFileName(path).Equals("tokenizer.json", StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        using var doc = JsonDocument.Parse(File.ReadAllText(path));
+        if (!IsByteLevelBpe(doc.RootElement) || !doc.RootElement.TryGetProperty("normalizer", out var normalizer))
+            return null;
+
+        return FindNormalization(normalizer);
+    }
+
+    private static NormalizationForm? FindNormalization(JsonElement normalizer)
+    {
+        if (normalizer.ValueKind != JsonValueKind.Object)
+            return null;
+
+        var type = normalizer.TryGetProperty("type", out var t) ? t.GetString() : null;
+        if (type == "Sequence" && normalizer.TryGetProperty("normalizers", out var items))
+        {
+            foreach (var item in items.EnumerateArray())
+            {
+                if (FindNormalization(item) is { } form)
+                    return form;
+            }
+
+            return null;
+        }
+
+        return type switch
+        {
+            "NFC" => NormalizationForm.FormC,
+            "NFD" => NormalizationForm.FormD,
+            "NFKC" => NormalizationForm.FormKC,
+            "NFKD" => NormalizationForm.FormKD,
+            _ => null
+        };
+    }
+
+    private static int? FindAddedTokenId(JsonElement tokenizerJson, string? content)
+    {
+        if (content == null || !tokenizerJson.TryGetProperty("added_tokens", out var addedTokens))
+            return null;
+
+        foreach (var token in addedTokens.EnumerateArray())
+        {
+            if (token.TryGetProperty("content", out var c) && c.GetString() == content
+                && token.TryGetProperty("id", out var id))
+                return id.GetInt32();
+        }
+
+        return null;
     }
 
     private static Tokenizer LoadFromDirectory(string directory)
@@ -165,6 +235,8 @@ internal static class TokenizerFactory
             "DebertaV2Tokenizer" => LoadSentencePieceFromDirectory(directory),
             "GPT2Tokenizer" => LoadBpeFromDirectory(directory),
             "RobertaTokenizer" => LoadBpeFromDirectory(directory),
+            _ when File.Exists(Path.Combine(directory, "tokenizer.json")) =>
+                LoadFromHuggingFaceTokenizerJson(Path.Combine(directory, "tokenizer.json")),
             _ when !string.IsNullOrEmpty(tokenizerClass) => throw new NotSupportedException(
                 $"Unsupported tokenizer_class '{tokenizerClass}' in {configPath}. " +
                 $"Supported: BertTokenizer, DebertaV2Tokenizer, XLMRobertaTokenizer, LlamaTokenizer, GPT2Tokenizer, RobertaTokenizer. " +
@@ -229,9 +301,89 @@ internal static class TokenizerFactory
                 return LoadFromVocabFile(vocabTxt);
         }
 
-        throw new NotSupportedException(
-            $"tokenizer.json without a tokenizer_config.json is not supported for cross-encoder reranking. " +
-            $"Please provide a directory with tokenizer_config.json and vocab.txt.");
+        using var doc = JsonDocument.Parse(File.ReadAllText(path));
+        var root = doc.RootElement;
+        var model = root.GetProperty("model");
+        var type = model.TryGetProperty("type", out var t) ? t.GetString() : null;
+
+        return type switch
+        {
+            "BPE" when IsByteLevelBpe(root) => LoadByteLevelBpe(root, model),
+            "Unigram" => LoadUnigram(path),
+            "WordPiece" => LoadWordPiece(root, model),
+            _ => throw new NotSupportedException(
+                $"The tokenizer.json in '{path}' has a '{type}' model, which is not supported for cross-encoder reranking. " +
+                "Supported: byte-level BPE, Unigram and WordPiece.")
+        };
+    }
+
+    private static bool IsByteLevelBpe(JsonElement tokenizerJson)
+        => tokenizerJson.TryGetProperty("model", out var model)
+            && model.TryGetProperty("type", out var type) && type.GetString() == "BPE"
+            && tokenizerJson.TryGetProperty("pre_tokenizer", out var preTokenizer)
+            && FindByteLevel(preTokenizer) is not null;
+
+    private static JsonElement? FindByteLevel(JsonElement preTokenizer)
+    {
+        if (preTokenizer.ValueKind != JsonValueKind.Object)
+            return null;
+
+        var type = preTokenizer.TryGetProperty("type", out var t) ? t.GetString() : null;
+        if (type == "ByteLevel")
+            return preTokenizer;
+
+        if (type == "Sequence" && preTokenizer.TryGetProperty("pretokenizers", out var items))
+        {
+            foreach (var item in items.EnumerateArray())
+            {
+                if (FindByteLevel(item) is { } byteLevel)
+                    return byteLevel;
+            }
+        }
+
+        return null;
+    }
+
+    // Byte-level BPE (GPT-2, RoBERTa, ModernBERT): the vocabulary and the merges of tokenizer.json
+    // in the vocab.json and merges.txt forms that CodeGenTokenizer reads.
+    private static Tokenizer LoadByteLevelBpe(JsonElement root, JsonElement model)
+    {
+        var byteLevel = FindByteLevel(root.GetProperty("pre_tokenizer"))!.Value;
+        var addPrefixSpace = byteLevel.TryGetProperty("add_prefix_space", out var aps) && aps.GetBoolean();
+
+        var merges = new StringBuilder();
+        foreach (var merge in model.GetProperty("merges").EnumerateArray())
+        {
+            // Older files write a merge as "a b", newer ones as ["a", "b"].
+            merges.Append(merge.ValueKind == JsonValueKind.Array
+                ? $"{merge[0].GetString()} {merge[1].GetString()}"
+                : merge.GetString()).Append('\n');
+        }
+
+        using var vocabStream = new MemoryStream(Encoding.UTF8.GetBytes(model.GetProperty("vocab").GetRawText()));
+        using var mergesStream = new MemoryStream(Encoding.UTF8.GetBytes(merges.ToString()));
+        return CodeGenTokenizer.Create(vocabStream, mergesStream, addPrefixSpace, addBeginOfSentence: false, addEndOfSentence: false);
+    }
+
+    private static Tokenizer LoadUnigram(string path)
+    {
+        using var stream = File.OpenRead(path);
+        return SentencePieceTokenizer.CreateFromTokenizerJson(stream, addBeginningOfSentence: false, addEndOfSentence: false);
+    }
+
+    private static Tokenizer LoadWordPiece(JsonElement root, JsonElement model)
+    {
+        var vocab = new StringBuilder();
+        foreach (var entry in model.GetProperty("vocab").EnumerateObject().OrderBy(e => e.Value.GetInt32()))
+            vocab.Append(entry.Name).Append('\n');
+
+        var lowerCase = !root.TryGetProperty("normalizer", out var normalizer)
+            || normalizer.ValueKind != JsonValueKind.Object
+            || !normalizer.TryGetProperty("lowercase", out var lc)
+            || lc.GetBoolean();
+
+        using var stream = new MemoryStream(Encoding.UTF8.GetBytes(vocab.ToString()));
+        return BertTokenizer.Create(stream, new BertOptions { LowerCaseBeforeTokenization = lowerCase });
     }
 
     private static Tokenizer LoadFromVocabFile(string path)

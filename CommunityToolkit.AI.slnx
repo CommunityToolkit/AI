@@ -46,6 +46,7 @@
   <Folder Name="/DataRetrieval/test/">
     <File Path="DataRetrieval/test/Directory.Build.props" />
     <Project Path="DataRetrieval/test/DataRetrieval.UnitTests/DataRetrieval.UnitTests.csproj" />
+    <Project Path="DataRetrieval/test/OnnxReranker.UnitTests/OnnxReranker.UnitTests.csproj" />
   </Folder>
   <Folder Name="/MEVD/test/">
     <File Path="MEVD/test/Directory.Build.props" />

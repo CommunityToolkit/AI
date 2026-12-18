@@ -5,7 +5,8 @@
       "DataRetrieval/src/Abstractions/Abstractions.csproj",
       "DataRetrieval/src/DataRetrieval/DataRetrieval.csproj",
       "DataRetrieval/src/OnnxReranker/OnnxReranker.csproj",
-      "DataRetrieval/test/DataRetrieval.UnitTests/DataRetrieval.UnitTests.csproj"
+      "DataRetrieval/test/DataRetrieval.UnitTests/DataRetrieval.UnitTests.csproj",
+      "DataRetrieval/test/OnnxReranker.UnitTests/OnnxReranker.UnitTests.csproj"
     ]
   }
 }

@@ -1,6 +1,7 @@
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
+using System.Text;
 using Microsoft.ML.Tokenizers;
 
 namespace CommunityToolkit.DataRetrieval.OnnxReranker.Internal;
@@ -36,14 +37,17 @@ internal sealed class TextPairTokenizer
     private readonly int _bosTokenId;
     private readonly int _sepTokenId;
     private readonly bool _doubleSeparator;
+    private readonly NormalizationForm? _normalization;
 
-    public TextPairTokenizer(Tokenizer tokenizer, int maxTokenLength, int bosTokenId, int sepTokenId, bool doubleSeparator = false)
+    public TextPairTokenizer(
+        Tokenizer tokenizer, int maxTokenLength, int bosTokenId, int sepTokenId, bool doubleSeparator = false, NormalizationForm? normalization = null)
     {
         _tokenizer = tokenizer ?? throw new ArgumentNullException(nameof(tokenizer));
         _maxTokenLength = maxTokenLength;
         _bosTokenId = bosTokenId;
         _sepTokenId = sepTokenId;
         _doubleSeparator = doubleSeparator;
+        _normalization = normalization;
     }
 
     /// <summary>
@@ -79,6 +83,12 @@ internal sealed class TextPairTokenizer
         string textA, string textB,
         long[] tokenIds, long[] attentionMask, long[] tokenTypeIds)
     {
+        if (_normalization is { } form)
+        {
+            textA = textA.Normalize(form);
+            textB = textB.Normalize(form);
+        }
+
         var encodedA = _tokenizer.EncodeToTokens(textA, out _);
         var encodedB = _tokenizer.EncodeToTokens(textB, out _);
 
