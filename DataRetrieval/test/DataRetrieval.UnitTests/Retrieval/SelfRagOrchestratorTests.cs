@@ -117,6 +117,31 @@ public class SelfRagOrchestratorTests
     }
 
     [Fact]
+    public async Task GenerateAsync_RetriesUntilTheThresholdOrMaxRetries()
+    {
+        // Scores 1 and 2 are below the threshold of 3: the second retry runs, and its answer, with 5, is accepted.
+        var responses = new Queue<string>([
+            """{"needsRetrieval": true}""",
+            "initial", """{"relevance": 1, "faithfulness": 1}""",
+            "first retry", """{"relevance": 2, "faithfulness": 2}""",
+            "second retry", """{"relevance": 5, "faithfulness": 5}""",
+        ]);
+        using var client = new TestChatClient
+        {
+            GetResponseAsyncCallback = (_, _, _) =>
+                Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, responses.Dequeue()))),
+        };
+        var collection = new SearchMapCollection().Map("q", Doc.Of("passage"));
+        var orchestrator = new SelfRagOrchestrator(client) { MaxRetries = 2 };
+
+        var result = await orchestrator.GenerateAsync(collection, "q", d => d.Text);
+
+        Assert.Equal("second retry", result.Answer);
+        Assert.Equal(5, result.AverageScore);
+        Assert.Empty(responses);
+    }
+
+    [Fact]
     public async Task GenerateAsync_MaxRetriesZero_NoRetryEvenIfLowScore()
     {
         int callCount = 0;
