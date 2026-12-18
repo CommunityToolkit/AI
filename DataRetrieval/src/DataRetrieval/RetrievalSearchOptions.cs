@@ -26,8 +26,20 @@ public sealed class RetrievalSearchOptions<TRecord>
     /// collection implements <see cref="IKeywordHybridSearchable{TRecord}"/>.
     /// </summary>
     /// <remarks>
-    /// The keywords are the words of each query variant. A collection without hybrid search is
+    /// The keywords come from <see cref="KeywordSelector"/>. A collection without hybrid search is
     /// searched by vector only.
     /// </remarks>
     public bool UseHybridSearch { get; set; }
+
+    /// <summary>
+    /// Gets or sets the function that returns the keywords of a query variant for the hybrid search,
+    /// or <see langword="null"/> to use the words of the variant: its runs of letters and digits,
+    /// each one once.
+    /// </summary>
+    /// <remarks>
+    /// Collections use the keywords in different ways: some join them in one full-text query, some
+    /// match each one, and PostgreSQL matches the record only when it contains all of them. A function
+    /// that keeps only the significant words, or the terms of the domain, can find more.
+    /// </remarks>
+    public Func<string, ICollection<string>>? KeywordSelector { get; set; }
 }

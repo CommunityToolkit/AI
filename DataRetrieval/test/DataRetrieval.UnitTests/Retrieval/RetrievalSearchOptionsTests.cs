@@ -42,6 +42,36 @@ public class RetrievalSearchOptionsTests
     }
 
     [Fact]
+    public async Task UseHybridSearch_KeepsTheDigitsOfTheWords()
+    {
+        var collection = new HybridSearchMapCollection().MapHybrid("error 404 in v2.1", Doc.Of("hybrid result"));
+        using var pipeline = new RetrievalPipeline();
+
+        await pipeline.ProcessAsync(
+            collection, "error 404 in v2.1", contentSelector: Text,
+            searchOptions: new RetrievalSearchOptions<Doc> { UseHybridSearch = true });
+
+        Assert.Equal(["error", "404", "in", "v2", "1"], Assert.Single(collection.HybridSearches).Keywords);
+    }
+
+    [Fact]
+    public async Task UseHybridSearch_UsesTheKeywordSelector()
+    {
+        var collection = new HybridSearchMapCollection().MapHybrid("how do I reset the password", Doc.Of("hybrid result"));
+        using var pipeline = new RetrievalPipeline();
+
+        await pipeline.ProcessAsync(
+            collection, "how do I reset the password", contentSelector: Text,
+            searchOptions: new RetrievalSearchOptions<Doc>
+            {
+                UseHybridSearch = true,
+                KeywordSelector = variant => [.. variant.Split(' ').Where(w => w.Length > 3)],
+            });
+
+        Assert.Equal(["reset", "password"], Assert.Single(collection.HybridSearches).Keywords);
+    }
+
+    [Fact]
     public async Task UseHybridSearch_AppliesTheFilterToo()
     {
         var collection = new HybridSearchMapCollection()

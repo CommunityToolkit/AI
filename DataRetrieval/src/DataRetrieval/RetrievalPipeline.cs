@@ -116,7 +116,11 @@ public sealed class RetrievalPipeline : IDisposable
                 _logger?.SearchingVariant(variant.Length > 80 ? variant[..80] : variant);
                 var searchResults = searchOptions?.UseHybridSearch == true && collection is IKeywordHybridSearchable<TRecord> hybrid
                     ? hybrid.HybridSearchAsync(
-                        variant, Keywords(variant), searchTopK, new HybridSearchOptions<TRecord> { Filter = searchOptions.Filter }, cancellationToken)
+                        variant,
+                        searchOptions.KeywordSelector?.Invoke(variant) ?? Keywords(variant),
+                        searchTopK,
+                        new HybridSearchOptions<TRecord> { Filter = searchOptions.Filter },
+                        cancellationToken)
                     : collection.SearchAsync(
                         variant, searchTopK, new VectorSearchOptions<TRecord> { Filter = searchOptions?.Filter }, cancellationToken);
                 var variantChunks = new List<RetrievalChunk>();
