@@ -1,9 +1,7 @@
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
-using System.Text;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using Microsoft.ML.Tokenizers;
 
 namespace CommunityToolkit.DataRetrieval.OnnxReranker.Internal;
@@ -29,10 +27,6 @@ internal static class TokenizerFactory
 
     // The SentencePiece models of transformers, in the order of the names it tries.
     private static readonly string[] SentencePieceNames = ["tokenizer.model", "spiece.model", "spm.model", "sentencepiece.bpe.model"];
-
-    // The words of the ByteLevel pre-tokenizer of Hugging Face, the regular expression of GPT-2.
-    private static readonly Regex ByteLevelWords = new(
-        @"'s|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+", RegexOptions.Compiled);
 
     /// <summary>Reads the tokenizer at the given path and returns the tokenizer of pairs of texts.</summary>
     public static TextPairTokenizer CreatePairTokenizer(string path, int maxTokenLength)
@@ -291,13 +285,13 @@ internal static class TokenizerFactory
             case "StripAccents":
                 return new StripAccentsNormalizer();
             case "NFC":
-                return new UnicodeFormNormalizer(NormalizationForm.FormC);
+                return new UnicodeFormNormalizer(compatibility: false, compose: true);
             case "NFD":
-                return new UnicodeFormNormalizer(NormalizationForm.FormD);
+                return new UnicodeFormNormalizer(compatibility: false, compose: false);
             case "NFKC":
-                return new UnicodeFormNormalizer(NormalizationForm.FormKC);
+                return new UnicodeFormNormalizer(compatibility: true, compose: true);
             case "NFKD":
-                return new UnicodeFormNormalizer(NormalizationForm.FormKD);
+                return new UnicodeFormNormalizer(compatibility: true, compose: false);
             case "Nmt":
                 return new NmtNormalizer();
             case "Strip":
@@ -495,9 +489,17 @@ internal static class TokenizerFactory
         {
             Merges = merges.ToList(),
             ByteLevel = true,
-            PreTokenizer = useRegex ? new RegexPreTokenizer(ByteLevelWords, null) : new WholeText(),
+            PreTokenizer = useRegex ? new ByteLevelPreTokenizer() : new WholeText(),
             Normalizer = addPrefixSpace ? new PrefixSpaceNormalizer() : null,
         });
+
+    // The ByteLevel pre-tokenizer with use_regex: the words of the regular expression of GPT-2.
+    private sealed class ByteLevelPreTokenizer : PreTokenizer
+    {
+        public override IEnumerable<(int Offset, int Length)> PreTokenize(string text) => ByteLevelWords.Find(text);
+
+        public override IEnumerable<(int Offset, int Length)> PreTokenize(ReadOnlySpan<char> text) => ByteLevelWords.Find(text.ToString());
+    }
 
     // The ByteLevel pre-tokenizer without use_regex: the text is one word.
     private sealed class WholeText : PreTokenizer

@@ -1,8 +1,6 @@
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
-using System.Globalization;
-
 namespace CommunityToolkit.DataRetrieval.OnnxReranker.Internal;
 
 /// <summary>
@@ -52,14 +50,14 @@ internal sealed class AddedTokenMatcher
             if (token.Token.LeftStrip)
             {
                 int newStart = start;
-                while (newStart > 0 && char.IsWhiteSpace(text[newStart - 1]))
+                while (newStart > 0 && UnicodeTables.Has(text[newStart - 1], CharacterProperties.WhiteSpace))
                     newStart--;
                 start = Math.Max(newStart, startOffset);
             }
 
             if (token.Token.RightStrip)
             {
-                while (stop < text.Length && char.IsWhiteSpace(text[stop]))
+                while (stop < text.Length && UnicodeTables.Has(text[stop], CharacterProperties.WhiteSpace))
                     stop++;
             }
 
@@ -93,8 +91,7 @@ internal sealed class AddedTokenMatcher
         return null;
     }
 
-    // The \w of the regex crate, which the boundaries of single_word use: letters, marks, decimal digits,
-    // letter numbers, connector punctuation and the joiners.
+    // The boundaries of single_word: a word character, the \w of the regex crate, before or after the token.
     private static bool EndsWithWord(string text, int end)
     {
         if (end == 0)
@@ -110,9 +107,5 @@ internal sealed class AddedTokenMatcher
     private static bool StartsWithWord(string text, int start) => start < text.Length && IsWordCharacter(text, start);
 
     private static bool IsWordCharacter(string text, int index)
-        => text[index] is '\u200c' or '\u200d'
-            || CharUnicodeInfo.GetUnicodeCategory(text, index) is UnicodeCategory.UppercaseLetter or UnicodeCategory.LowercaseLetter
-                or UnicodeCategory.TitlecaseLetter or UnicodeCategory.ModifierLetter or UnicodeCategory.OtherLetter
-                or UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark
-                or UnicodeCategory.DecimalDigitNumber or UnicodeCategory.LetterNumber or UnicodeCategory.ConnectorPunctuation;
+        => UnicodeTables.Has(UnicodeTables.CodePointAt(text, index, out _), CharacterProperties.WordCharacter);
 }
