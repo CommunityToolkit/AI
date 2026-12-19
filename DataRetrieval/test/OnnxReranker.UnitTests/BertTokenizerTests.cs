@@ -143,6 +143,8 @@ public class BertTokenizerTests
     // A special token that the vocabulary does not have takes the next id after it.
     [InlineData("""{ "tokenizer_class": "BertTokenizer", "mask_token": "[M]" }""", "a[M]b[MASK]", new[] { 7, 12, 8, 9, 1, 10 })]
     [InlineData("""{ "tokenizer_class": "BertTokenizer" }""", "a[X]b[CLS]", new[] { 7, 9, 11, 10, 8, 2 })]
+    // bos_token and eos_token, which BertTokenizer has only when the configuration names them.
+    [InlineData("""{ "tokenizer_class": "BertTokenizer", "bos_token": "[X]", "eos_token": "<cls>" }""", "a[X]b<cls>", new[] { 7, 6, 8, 5 })]
     // The tokens of added_tokens_decoder come first, with the next ids, whatever ids it writes.
     [InlineData("""{ "tokenizer_class": "BertTokenizer", "added_tokens_decoder": { "12": { "content": "[T]", "lstrip": false, "normalized": false, "rstrip": false, "single_word": false, "special": true } }, "additional_special_tokens": ["[U]"] }""", "[T][U]", new[] { 12, 13 })]
     [InlineData("""{ "tokenizer_class": "BertTokenizer", "added_tokens_decoder": { "20": { "content": "[T]", "lstrip": false, "normalized": false, "rstrip": false, "single_word": false, "special": true } }, "additional_special_tokens": ["[U]"] }""", "[T][U]", new[] { 12, 13 })]

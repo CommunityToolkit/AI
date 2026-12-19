@@ -482,7 +482,7 @@ internal static class TokenizerFactory
         var template = PairTemplate.Bert(
             IdOf(vocabulary, config?.Token("cls_token") ?? "[CLS]", path),
             IdOf(vocabulary, config?.Token("sep_token") ?? "[SEP]", path));
-        var addedTokens = SpecialTokens(config, vocabulary,
+        var addedTokens = SpecialTokens(config, vocabulary, ("bos_token", null), ("eos_token", null),
             ("unk_token", "[UNK]"), ("sep_token", "[SEP]"), ("pad_token", "[PAD]"), ("cls_token", "[CLS]"), ("mask_token", "[MASK]"));
 
         return (new TextEncoder(addedTokens, normalizer, TextEncoder.WordByWord(new BertWordSplitter(), wordPiece.Encode)), template,
@@ -517,13 +517,16 @@ internal static class TokenizerFactory
     }
 
     // The special tokens that transformers matches in a text, in the order in which it adds them: the tokens of
-    // added_tokens_decoder, each named token of tokenizer_config.json or the default one of the tokenizer class, then
-    // the extra special tokens. A token has its id in the vocabulary, or the next one after the vocabulary and the
-    // tokens added before it, as Hugging Face tokenizers gives it: the ids written in added_tokens_decoder do not count.
-    private static List<AddedToken> SpecialTokens(Config? config, IReadOnlyDictionary<string, int> vocabulary, params (string Name, string Default)[] named)
+    // added_tokens_decoder, each named token of tokenizer_config.json or the default one of the tokenizer class, if
+    // any, then the extra special tokens. A token has its id in the vocabulary, or the next one after the vocabulary
+    // and the tokens added before it, as Hugging Face tokenizers gives it: the ids written in added_tokens_decoder do
+    // not count.
+    private static List<AddedToken> SpecialTokens(Config? config, IReadOnlyDictionary<string, int> vocabulary, params (string Name, string? Default)[] named)
     {
         var special = (config?.DecoderTokens() ?? [])
-            .Concat(named.Select(token => config?.AddedToken(token.Name) ?? new AddedToken(token.Default, -1)))
+            .Concat(named
+                .Select(token => config?.AddedToken(token.Name) ?? (token.Default is { } content ? new AddedToken(content, -1) : null))
+                .OfType<AddedToken>())
             .Concat(config?.ExtraSpecialTokens() ?? []);
         var tokens = new Dictionary<string, AddedToken>(StringComparer.Ordinal);
         int? maximum = null;
