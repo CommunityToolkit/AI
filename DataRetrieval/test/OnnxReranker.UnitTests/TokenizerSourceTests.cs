@@ -38,8 +38,9 @@ public class TokenizerSourceTests(RerankerModel model)
 
     private const string BpeMerges = "#version: 0.2\nH e\nHe l\nHel l\nHell o\nw o\nwo r\nwor l\nworl d\n\u0120 w\n\u0120w o\n\u0120wo r\n\u0120wor l\n\u0120worl d\n";
 
-    // The padding of tokenizer.json with <p>, as Hugging Face tokenizers 0.23 writes it.
+    // The padding of tokenizer.json with <p>, as Hugging Face tokenizers 0.23 writes it, on the right and on the left.
     private const string PaddingOfP = """{ "strategy": "BatchLongest", "direction": "Right", "pad_to_multiple_of": null, "pad_id": 4, "pad_type_id": 0, "pad_token": "<p>" }""";
+    private const string PaddingOfPOnTheLeft = """{ "strategy": "BatchLongest", "direction": "Left", "pad_to_multiple_of": null, "pad_id": 4, "pad_type_id": 0, "pad_token": "<p>" }""";
 
     // The pair ("Hello", "hello") cased, and lower-cased.
     private static readonly long[] Cased = [2, 5, 3, 6, 3];
@@ -142,13 +143,31 @@ public class TokenizerSourceTests(RerankerModel model)
     }
 
     [Theory]
+    // The padding_side of tokenizer_config.json, or the direction of the padding of tokenizer.json, or the side of the
+    // class: the left for LlamaTokenizer.
+    [InlineData("""{ "tokenizer_class": "BertTokenizer", "padding_side": "left" }""", "null", new long[] { 3, 1, 6, 2, 7, 2 })]
+    [InlineData("""{ "tokenizer_class": "TokenizersBackend" }""", PaddingOfPOnTheLeft, new long[] { 4, 1, 6, 2, 7, 2 })]
+    [InlineData(null, PaddingOfPOnTheLeft, new long[] { 4, 1, 6, 2, 7, 2 })]
+    [InlineData("""{ "tokenizer_class": "TokenizersBackend", "padding_side": "right" }""", PaddingOfPOnTheLeft, new long[] { 1, 6, 2, 7, 2, 4 })]
+    [InlineData("""{ "tokenizer_class": "LlamaTokenizer", "pad_token": "<p>" }""", "null", new long[] { 4, 1, 6, 2, 7, 2 })]
+    public void PadsABatchOnTheSideOfTransformers(string? config, string padding, long[] ids)
+    {
+        var batch = Padded(config, padding, pairs: 2);
+
+        Assert.Equal(ids, batch.TokenIds[0]);
+        Assert.Equal(ids.Select(id => id is 3 or 4 ? 0L : 1L), batch.AttentionMasks[0]);
+    }
+
+    [Theory]
     // No padding token anywhere; a class whose default padding token this reader does not know; a configuration
     // that transformers cannot read.
     [InlineData(null, "null")]
     [InlineData("""{ "tokenizer_class": "TokenizersBackend" }""", "null")]
     [InlineData("""{ "tokenizer_class": "GPT2Tokenizer" }""", PaddingOfP)]
     [InlineData("{", PaddingOfP)]
-    public void RefusesToPadABatchWithoutAPaddingToken(string? config, string padding)
+    // A padding side that transformers refuses.
+    [InlineData("""{ "tokenizer_class": "BertTokenizer", "padding_side": "Left" }""", "null")]
+    public void RefusesABatchThatTransformersCannotPad(string? config, string padding)
     {
         Assert.Throws<NotSupportedException>(() => Padded(config, padding, pairs: 2));
 

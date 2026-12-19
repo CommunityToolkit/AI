@@ -57,7 +57,7 @@ public class TextPairTokenizerTests(RerankerModel model)
     public void UsesOneSegmentForModelsWithADoubleSeparator()
     {
         // <s> A </s></s> B </s>, as RoBERTa: one more separator, and the token type id 0 for all.
-        var pairs = new TextPairTokenizer(TokenizerFactory.Load(model.TokenizerPath).Encoder, PairTemplate.Roberta(Cls, Sep), 32, padId: null);
+        var pairs = new TextPairTokenizer(TokenizerFactory.Load(model.TokenizerPath).Encoder, PairTemplate.Roberta(Cls, Sep), 32, padding: null);
 
         var batch = pairs.TokenizePairs(["Who jumps?"], ["The fox."]);
 
