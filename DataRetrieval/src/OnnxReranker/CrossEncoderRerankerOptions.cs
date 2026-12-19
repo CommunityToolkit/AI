@@ -13,8 +13,13 @@ public sealed class CrossEncoderRerankerOptions
 
     /// <summary>
     /// Path to tokenizer artifacts — either a directory containing tokenizer_config.json
-    /// (or vocab.txt, tokenizer.model, etc.) or a direct path to a vocab file.
+    /// (or tokenizer.json, vocab.txt, tokenizer.model, etc.) or a direct path to one of those files.
     /// </summary>
+    /// <remarks>
+    /// A directory is read as transformers reads it: with tokenizer_config.json its class decides, and without it
+    /// tokenizer.json comes before vocab.txt and the SentencePiece models. A file is read alone, as Hugging Face
+    /// tokenizers reads a tokenizer.json; tokenizer_config.json is read with its directory.
+    /// </remarks>
     public required string TokenizerPath { get; set; }
 
     /// <summary>Maximum token length for the combined query + document pair. Default: 512.</summary>
