@@ -1,0 +1,18 @@
+<Project>
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
+  <PropertyGroup>
+    <DataRetrievalBuild>true</DataRetrievalBuild>
+    <!-- .NET Framework runs only on Windows (no Mono on the Linux CI). -->
+    <NetFrameworkMinimum Condition="!$([MSBuild]::IsOSPlatform('Windows'))"></NetFrameworkMinimum>
+    <TargetFrameworks>net10.0;$(NetFrameworkMinimum)</TargetFrameworks>
+    <OutputType>Exe</OutputType>
+    <NoWarn>$(NoWarn);CS1591;xUnit1051;CTDR0001</NoWarn>
+    <NoWarn>$(NoWarn);CA1515;CA1707;CA2007</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
+    <Using Include="Xunit" />
+  </ItemGroup>
+</Project>
