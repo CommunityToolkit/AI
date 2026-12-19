@@ -494,24 +494,28 @@ internal static class TokenizerFactory
             IdOfToken(config.Token("pad_token") ?? (roberta ? "<pad>" : "[PAD]"), addedTokens, vocabulary));
     }
 
-    // The special tokens that transformers matches in a text: each named token of tokenizer_config.json, or the
-    // default one of the tokenizer class, then the extra special tokens, and the tokens of added_tokens_decoder with
-    // their ids. A token that the vocabulary does not have takes the next id after it, as transformers adds it.
+    // The special tokens that transformers matches in a text, in the order in which it adds them: the tokens of
+    // added_tokens_decoder, each named token of tokenizer_config.json or the default one of the tokenizer class, then
+    // the extra special tokens. A token has its id in the vocabulary, or the next one after the vocabulary and the
+    // tokens added before it, as Hugging Face tokenizers gives it: the ids written in added_tokens_decoder do not count.
     private static List<AddedToken> SpecialTokens(Config? config, IReadOnlyDictionary<string, int> vocabulary, params (string Name, string Default)[] named)
     {
-        var tokens = new Dictionary<string, AddedToken>(StringComparer.Ordinal);
-        int next = vocabulary.Count;
-        var special = named
-            .Select(token => config?.AddedToken(token.Name) ?? new AddedToken(token.Default, -1))
+        var special = (config?.DecoderTokens() ?? [])
+            .Concat(named.Select(token => config?.AddedToken(token.Name) ?? new AddedToken(token.Default, -1)))
             .Concat(config?.ExtraSpecialTokens() ?? []);
+        var tokens = new Dictionary<string, AddedToken>(StringComparer.Ordinal);
+        int? maximum = null;
         foreach (var token in special)
         {
-            if (!tokens.ContainsKey(token.Content))
-                tokens[token.Content] = token with { Id = vocabulary.TryGetValue(token.Content, out int id) ? id : next++ };
-        }
+            if (tokens.ContainsKey(token.Content))
+                continue;
 
-        foreach (var token in config?.DecoderTokens() ?? [])
-            tokens[token.Content] = token;
+            int id = vocabulary.TryGetValue(token.Content, out int inVocabulary) ? inVocabulary
+                : maximum is { } max && max >= vocabulary.Count ? max + 1
+                : vocabulary.Count;
+            tokens[token.Content] = token with { Id = id };
+            maximum = Math.Max(maximum ?? id, id);
+        }
 
         return [.. tokens.Values];
     }
@@ -662,10 +666,12 @@ internal static class TokenizerFactory
                 .ToList();
         }
 
+        // The tokens of added_tokens_decoder, by their ids.
         public IEnumerable<AddedToken> DecoderTokens()
             => _root.TryGetProperty("added_tokens_decoder", out var decoder) && decoder.ValueKind == JsonValueKind.Object
                 ? decoder.EnumerateObject()
                     .Where(entry => int.TryParse(entry.Name, out _))
+                    .OrderBy(entry => int.Parse(entry.Name))
                     .Select(entry => ReadAddedToken(entry.Value, int.Parse(entry.Name), normalizedByDefault: false))
                     .OfType<AddedToken>()
                 : [];
