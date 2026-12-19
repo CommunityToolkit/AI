@@ -466,7 +466,8 @@ internal static class TokenizerFactory
             IdOfToken(config?.Token("pad_token") ?? "[PAD]", addedTokens, vocabulary));
     }
 
-    // The vocab.json and merges.txt of a byte-level BPE: RoBERTa (<s> A </s></s> B </s>) or DeBERTa ([CLS] A [SEP] B [SEP]).
+    // The vocab.json and merges.txt of a byte-level BPE: RoBERTa (<s> A </s></s> B </s>) or DeBERTa, which transformers 5
+    // gives the same pair with its own tokens ([CLS] A [SEP][SEP] B [SEP]), with the token type id 0 for all.
     private static (TextEncoder, PairTemplate, int?) FromBpeFiles(string folder, Config config)
     {
         string mergesPath = Path.Combine(folder, "merges.txt");
@@ -481,9 +482,7 @@ internal static class TokenizerFactory
         bool roberta = config.TokenizerClass == "RobertaTokenizer";
         string cls = config.Token("cls_token") ?? (roberta ? "<s>" : "[CLS]");
         string sep = config.Token("sep_token") ?? (roberta ? "</s>" : "[SEP]");
-        var template = roberta
-            ? PairTemplate.Roberta(IdOf(vocabulary, cls, folder), IdOf(vocabulary, sep, folder))
-            : PairTemplate.Bert(IdOf(vocabulary, cls, folder), IdOf(vocabulary, sep, folder));
+        var template = PairTemplate.Roberta(IdOf(vocabulary, cls, folder), IdOf(vocabulary, sep, folder));
         var addedTokens = SpecialTokens(config, vocabulary, config.Token("unk_token") ?? (roberta ? "<unk>" : "[UNK]"),
             sep, config.Token("pad_token") ?? (roberta ? "<pad>" : "[PAD]"), cls, config.Token("mask_token") ?? (roberta ? "<mask>" : "[MASK]"),
             config.Token("bos_token") ?? cls, config.Token("eos_token") ?? sep);
