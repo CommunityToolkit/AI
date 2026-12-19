@@ -26,6 +26,18 @@ public class TokenizerSourceTests(RerankerModel model)
 
     private const string VocabTxt = "[PAD]\n[UNK]\n[CLS]\n[SEP]\n[MASK]\nHello\nhello\n";
 
+    // A byte-level BPE with the special tokens of BERT and of RoBERTa, where "Hello" is 21 and "world" 25.
+    private const string BpeVocabulary = """
+        {
+          "[PAD]": 0, "[CLS]": 1, "[SEP]": 2, "[UNK]": 3, "[MASK]": 4, "<s>": 5, "<pad>": 6, "</s>": 7, "<unk>": 8,
+          "<mask>": 9, "H": 10, "e": 11, "l": 12, "o": 13, "w": 14, "r": 15, "d": 16, "\u0120": 17, "He": 18,
+          "Hel": 19, "Hell": 20, "Hello": 21, "wo": 22, "wor": 23, "worl": 24, "world": 25, "\u0120w": 26,
+          "\u0120wo": 27, "\u0120wor": 28, "\u0120worl": 29, "\u0120world": 30
+        }
+        """;
+
+    private const string BpeMerges = "#version: 0.2\nH e\nHe l\nHel l\nHell o\nw o\nwo r\nwor l\nworl d\n\u0120 w\n\u0120w o\n\u0120wo r\n\u0120wor l\n\u0120worl d\n";
+
     // The padding of tokenizer.json with <p>, as Hugging Face tokenizers 0.23 writes it.
     private const string PaddingOfP = """{ "strategy": "BatchLongest", "direction": "Right", "pad_to_multiple_of": null, "pad_id": 4, "pad_type_id": 0, "pad_token": "<p>" }""";
 
@@ -168,6 +180,22 @@ public class TokenizerSourceTests(RerankerModel model)
         InFolder(files, folder => batch = TokenizerFactory.CreatePairTokenizer(folder, 64)
             .TokenizePairs([.. new[] { "a", "a a" }.Take(pairs)], [.. new[] { "b", "b" }.Take(pairs)]));
         return batch!;
+    }
+
+    [Theory]
+    // transformers 5 gives DeBERTa the pair of RoBERTa, with [CLS] and [SEP]: [CLS] A [SEP] [SEP] B [SEP], and the
+    // token type id 0 for all.
+    [InlineData("DebertaTokenizer", new long[] { 1, 21, 2, 2, 25, 2 })]
+    [InlineData("RobertaTokenizer", new long[] { 5, 21, 7, 7, 25, 7 })]
+    public void PairsTheTextsOfAByteLevelBpeAsTransformers(string tokenizerClass, long[] ids)
+    {
+        TokenizedBatch? batch = null;
+        InFolder(
+            [("vocab.json", BpeVocabulary), ("merges.txt", BpeMerges), ("tokenizer_config.json", $$"""{ "tokenizer_class": "{{tokenizerClass}}" }""")],
+            folder => batch = TokenizerFactory.CreatePairTokenizer(folder, 64).TokenizePairs(["Hello"], ["world"]));
+
+        Assert.Equal(ids, batch!.TokenIds[0]);
+        Assert.All(batch.TokenTypeIds[0], typeId => Assert.Equal(0, typeId));
     }
 
     // The pair ("Hello", "hello") as CrossEncoderReranker prepares it from the path.
