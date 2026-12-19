@@ -130,6 +130,29 @@ public class BertTokenizerTests
         Assert.Equal(new long[] { 0, 0, 0, 1, 1 }, batch.TokenTypeIds[0]);
     }
 
+    [Theory]
+    // additional_special_tokens, and the extra_special_tokens of transformers 5, as a list or as a dictionary.
+    [InlineData("""{ "tokenizer_class": "BertTokenizer", "additional_special_tokens": ["[X]"] }""", "a[X]b", new[] { 7, 6, 8 })]
+    [InlineData("""{ "tokenizer_class": "BertTokenizer", "extra_special_tokens": ["[X]"] }""", "a[X]b", new[] { 7, 6, 8 })]
+    [InlineData("""{ "tokenizer_class": "BertTokenizer", "extra_special_tokens": { "x_token": "[X]" } }""", "a[X]b", new[] { 7, 6, 8 })]
+    [InlineData("""{ "tokenizer_class": "BertTokenizer", "additional_special_tokens": ["[X]"], "extra_special_tokens": {} }""", "a[X]b", new[] { 7, 6, 8 })]
+    // A list of extra_special_tokens takes the place of additional_special_tokens: "[X]" is text.
+    [InlineData("""{ "tokenizer_class": "BertTokenizer", "additional_special_tokens": ["[X]"], "extra_special_tokens": ["<cls>"] }""", "a[X]b<cls>", new[] { 7, 9, 11, 10, 8, 5 })]
+    // With a cls_token of its own, [CLS] is text: "[", [UNK] and "]".
+    [InlineData("""{ "tokenizer_class": "BertTokenizer", "cls_token": "<cls>" }""", "a[CLS]b", new[] { 7, 9, 1, 10, 8 })]
+    // A special token that the vocabulary does not have takes the next id after it.
+    [InlineData("""{ "tokenizer_class": "BertTokenizer", "mask_token": "[M]" }""", "a[M]b[MASK]", new[] { 7, 12, 8, 9, 1, 10 })]
+    [InlineData("""{ "tokenizer_class": "BertTokenizer" }""", "a[X]b[CLS]", new[] { 7, 9, 11, 10, 8, 2 })]
+    public void MatchesTheSpecialTokensOfTheConfigurationAsTransformers(string config, string text, int[] ids)
+    {
+        // The ids are those of transformers 5.27.1 for the same files.
+        const string SpecialVocabulary = "[PAD]\n[UNK]\n[CLS]\n[SEP]\n[MASK]\n<cls>\n[X]\na\nb\n[\n]\nx\n";
+        var encoded = InFolder([("vocab.txt", SpecialVocabulary), ("tokenizer_config.json", config)], folder =>
+            TokenizerFactory.CreatePairTokenizer(folder, 64).Encode(text));
+
+        Assert.Equal(ids, encoded);
+    }
+
     // The tokens of a text, named by the lines of Vocabulary.
     private static string Tokens(string text, params (string Name, string Content)[] files)
     {
