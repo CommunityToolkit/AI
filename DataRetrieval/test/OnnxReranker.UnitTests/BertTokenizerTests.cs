@@ -145,6 +145,8 @@ public class BertTokenizerTests
     [InlineData("""{ "tokenizer_class": "BertTokenizer" }""", "a[X]b[CLS]", new[] { 7, 9, 11, 10, 8, 2 })]
     // bos_token and eos_token, which BertTokenizer has only when the configuration names them.
     [InlineData("""{ "tokenizer_class": "BertTokenizer", "bos_token": "[X]", "eos_token": "<cls>" }""", "a[X]b<cls>", new[] { 7, 6, 8, 5 })]
+    // A named token written as null is no token: "[MASK]" is text.
+    [InlineData("""{ "tokenizer_class": "BertTokenizer", "mask_token": null }""", "a[MASK]b", new[] { 7, 9, 1, 10, 8 })]
     // The tokens of added_tokens_decoder come first, with the next ids, whatever ids it writes.
     [InlineData("""{ "tokenizer_class": "BertTokenizer", "added_tokens_decoder": { "12": { "content": "[T]", "lstrip": false, "normalized": false, "rstrip": false, "single_word": false, "special": true } }, "additional_special_tokens": ["[U]"] }""", "[T][U]", new[] { 12, 13 })]
     [InlineData("""{ "tokenizer_class": "BertTokenizer", "added_tokens_decoder": { "20": { "content": "[T]", "lstrip": false, "normalized": false, "rstrip": false, "single_word": false, "special": true } }, "additional_special_tokens": ["[U]"] }""", "[T][U]", new[] { 12, 13 })]
@@ -156,6 +158,30 @@ public class BertTokenizerTests
             TokenizerFactory.CreatePairTokenizer(folder, 64).Encode(text));
 
         Assert.Equal(ids, encoded);
+    }
+
+    [Fact]
+    public void AddsNoSpecialTokenWrittenAsNull()
+    {
+        // Without [MASK], which the vocabulary does not have, [Q] takes the first id after the vocabulary, 5.
+        const string Config = """{ "tokenizer_class": "BertTokenizer", "mask_token": null, "additional_special_tokens": ["[Q]"] }""";
+        var batch = InFolder([("vocab.txt", "[PAD]\n[UNK]\n[CLS]\n[SEP]\nhello\n"), ("tokenizer_config.json", Config)], folder =>
+            TokenizerFactory.CreatePairTokenizer(folder, 64).TokenizePairs(["[Q]"], ["hello"]));
+
+        Assert.Equal(new long[] { 2, 5, 3, 4, 3 }, batch.TokenIds[0]);
+    }
+
+    [Theory]
+    [InlineData("unk_token")]
+    [InlineData("cls_token")]
+    [InlineData("sep_token")]
+    public void RefusesATokenOfThePairWrittenAsNull(string name)
+    {
+        // transformers cannot read a BERT tokenizer without [UNK], and puts the ids 2 and 3 in the pair without [CLS]
+        // or [SEP], whatever tokens they are.
+        Assert.Throws<NotSupportedException>(() => InFolder(
+            [("vocab.txt", Vocabulary), ("tokenizer_config.json", $$"""{ "tokenizer_class": "BertTokenizer", "{{name}}": null }""")],
+            folder => TokenizerFactory.CreatePairTokenizer(folder, 64)));
     }
 
     // The tokens of a text, named by the lines of Vocabulary.
