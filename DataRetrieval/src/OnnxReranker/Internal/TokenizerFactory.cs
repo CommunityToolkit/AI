@@ -460,7 +460,8 @@ internal static class TokenizerFactory
         var template = PairTemplate.Bert(
             IdOf(vocabulary, config?.Token("cls_token") ?? "[CLS]", path),
             IdOf(vocabulary, config?.Token("sep_token") ?? "[SEP]", path));
-        var addedTokens = SpecialTokens(config, vocabulary, unknown, "[SEP]", "[PAD]", "[CLS]", "[MASK]");
+        var addedTokens = SpecialTokens(config, vocabulary,
+            ("unk_token", "[UNK]"), ("sep_token", "[SEP]"), ("pad_token", "[PAD]"), ("cls_token", "[CLS]"), ("mask_token", "[MASK]"));
 
         return (new TextEncoder(addedTokens, normalizer, TextEncoder.WordByWord(new BertWordSplitter(), wordPiece.Encode)), template,
             IdOfToken(config?.Token("pad_token") ?? "[PAD]", addedTokens, vocabulary));
@@ -483,29 +484,30 @@ internal static class TokenizerFactory
         string cls = config.Token("cls_token") ?? (roberta ? "<s>" : "[CLS]");
         string sep = config.Token("sep_token") ?? (roberta ? "</s>" : "[SEP]");
         var template = PairTemplate.Roberta(IdOf(vocabulary, cls, folder), IdOf(vocabulary, sep, folder));
-        var addedTokens = SpecialTokens(config, vocabulary, config.Token("unk_token") ?? (roberta ? "<unk>" : "[UNK]"),
-            sep, config.Token("pad_token") ?? (roberta ? "<pad>" : "[PAD]"), cls, config.Token("mask_token") ?? (roberta ? "<mask>" : "[MASK]"),
-            config.Token("bos_token") ?? cls, config.Token("eos_token") ?? sep);
+        var addedTokens = roberta
+            ? SpecialTokens(config, vocabulary, ("bos_token", "<s>"), ("eos_token", "</s>"), ("unk_token", "<unk>"), ("sep_token", "</s>"),
+                ("pad_token", "<pad>"), ("cls_token", "<s>"), ("mask_token", "<mask>"))
+            : SpecialTokens(config, vocabulary, ("bos_token", "[CLS]"), ("eos_token", "[SEP]"), ("unk_token", "[UNK]"), ("sep_token", "[SEP]"),
+                ("pad_token", "[PAD]"), ("cls_token", "[CLS]"), ("mask_token", "[MASK]"));
 
         return (new TextEncoder(addedTokens, normalizer: null, (part, ids) => ids.AddRange(tokenizer.EncodeToIds(part))), template,
             IdOfToken(config.Token("pad_token") ?? (roberta ? "<pad>" : "[PAD]"), addedTokens, vocabulary));
     }
 
-    // The special tokens that transformers matches in a text: those of tokenizer_config.json, or the default ones,
-    // as they are in the vocabulary, and the added_tokens_decoder of tokenizer_config.json.
-    private static List<AddedToken> SpecialTokens(Config? config, IReadOnlyDictionary<string, int> vocabulary, string unknown, params string[] defaults)
+    // The special tokens that transformers matches in a text: each named token of tokenizer_config.json, or the
+    // default one of the tokenizer class, then the extra special tokens, and the tokens of added_tokens_decoder with
+    // their ids. A token that the vocabulary does not have takes the next id after it, as transformers adds it.
+    private static List<AddedToken> SpecialTokens(Config? config, IReadOnlyDictionary<string, int> vocabulary, params (string Name, string Default)[] named)
     {
         var tokens = new Dictionary<string, AddedToken>(StringComparer.Ordinal);
-        foreach (string name in new[] { "unk_token", "sep_token", "pad_token", "cls_token", "mask_token", "bos_token", "eos_token" })
+        int next = vocabulary.Count;
+        var special = named
+            .Select(token => config?.AddedToken(token.Name) ?? new AddedToken(token.Default, -1))
+            .Concat(config?.ExtraSpecialTokens() ?? []);
+        foreach (var token in special)
         {
-            if (config?.AddedToken(name) is { } token && vocabulary.TryGetValue(token.Content, out int id))
-                tokens[token.Content] = token with { Id = id };
-        }
-
-        foreach (string content in defaults.Prepend(unknown))
-        {
-            if (!tokens.ContainsKey(content) && vocabulary.TryGetValue(content, out int id))
-                tokens[content] = new AddedToken(content, id);
+            if (!tokens.ContainsKey(token.Content))
+                tokens[token.Content] = token with { Id = vocabulary.TryGetValue(token.Content, out int id) ? id : next++ };
         }
 
         foreach (var token in config?.DecoderTokens() ?? [])
@@ -637,6 +639,27 @@ internal static class TokenizerFactory
             return token.ValueKind == JsonValueKind.String && token.GetString() is { Length: > 0 } text
                 ? new AddedToken(text, -1)
                 : ReadAddedToken(token, -1, normalizedByDefault: false);
+        }
+
+        // The extra special tokens of transformers 5: extra_special_tokens when it is a list that is not empty, which
+        // takes the place of additional_special_tokens; otherwise the values of extra_special_tokens, when it is a
+        // dictionary, and additional_special_tokens.
+        public IEnumerable<AddedToken> ExtraSpecialTokens()
+        {
+            var extra = _root.TryGetProperty("extra_special_tokens", out var value) ? value : default;
+            IEnumerable<JsonElement> additional = _root.TryGetProperty("additional_special_tokens", out var list) && list.ValueKind == JsonValueKind.Array
+                ? list.EnumerateArray()
+                : [];
+            IEnumerable<JsonElement> items = extra.ValueKind == JsonValueKind.Array && extra.GetArrayLength() > 0
+                ? extra.EnumerateArray()
+                : (extra.ValueKind == JsonValueKind.Object ? extra.EnumerateObject().Select(entry => entry.Value) : []).Concat(additional);
+
+            return items
+                .Select(item => item.ValueKind == JsonValueKind.String && item.GetString() is { Length: > 0 } text
+                    ? new AddedToken(text, -1)
+                    : ReadAddedToken(item, -1, normalizedByDefault: false))
+                .OfType<AddedToken>()
+                .ToList();
         }
 
         public IEnumerable<AddedToken> DecoderTokens()
