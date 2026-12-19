@@ -32,12 +32,14 @@ internal sealed class TextPairTokenizer
     private readonly TextEncoder _encoder;
     private readonly PairTemplate _template;
     private readonly int _maxTokenLength;
+    private readonly int? _padId;
 
-    public TextPairTokenizer(TextEncoder encoder, PairTemplate template, int maxTokenLength)
+    public TextPairTokenizer(TextEncoder encoder, PairTemplate template, int maxTokenLength, int? padId)
     {
         _encoder = encoder ?? throw new ArgumentNullException(nameof(encoder));
         _template = template ?? throw new ArgumentNullException(nameof(template));
         _maxTokenLength = maxTokenLength;
+        _padId = padId;
     }
 
     /// <summary>The ids of a text alone, without special tokens.</summary>
@@ -47,8 +49,9 @@ internal sealed class TextPairTokenizer
     /// Tokenizes a batch of query-document pairs for cross-encoder scoring.
     /// </summary>
     /// <remarks>
-    /// The pairs are padded to the longest pair of the batch, not to the maximum token length,
-    /// so a batch of one pair has no padding.
+    /// The pairs are padded to the longest pair of the batch, not to the maximum token length, so a batch of one pair
+    /// has no padding. They are padded with the padding token of the tokenizer, as transformers pads them; a batch of
+    /// more pairs needs one.
     /// </remarks>
     public TokenizedBatch TokenizePairs(IReadOnlyList<string> queries, IReadOnlyList<string> documents)
     {
@@ -56,6 +59,10 @@ internal sealed class TextPairTokenizer
             throw new ArgumentException("queries and documents must have the same length.");
 
         int batchSize = queries.Count;
+        if (batchSize > 1 && _padId is null)
+            throw new NotSupportedException(
+                "The tokenizer has no padding token, which transformers needs to pad a batch of pairs: set BatchSize to 1, or set pad_token in tokenizer_config.json.");
+
         var pairs = new (List<int> Ids, List<int> TypeIds)[batchSize];
         for (int i = 0; i < batchSize; i++)
             pairs[i] = TokenizeSinglePair(queries[i], documents[i]);
@@ -78,6 +85,9 @@ internal sealed class TextPairTokenizer
                 attentionMask[s] = 1;
                 tokenTypeIds[s] = typeIds[s];
             }
+
+            for (int s = ids.Count; s < sequenceLength; s++)
+                tokenIds[s] = _padId!.Value;
 
             allTokenIds[i] = tokenIds;
             allAttentionMasks[i] = attentionMask;

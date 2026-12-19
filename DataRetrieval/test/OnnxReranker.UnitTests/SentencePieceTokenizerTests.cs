@@ -138,6 +138,17 @@ public class SentencePieceTokenizerTests(TokenizerFiles files)
         Assert.Equal(ids, TokenizerFactory.CreatePairTokenizer(files.Deberta, 512).Encode(text));
     }
 
+    [Fact]
+    public void PadsAnXlmRobertaBatchWithPad()
+    {
+        // As transformers pads a batch: with <pad>, 1 in the tokenizer_config.json of BGE, not with 0, which is <s>.
+        var batch = TokenizerFactory.CreatePairTokenizer(files.XlmRoberta, 64)
+            .TokenizePairs(["Capital of France", "Capital of France"], ["Paris is the French capital.", "Paris."]);
+
+        Assert.Equal(1, batch.TokenIds[1][^1]);
+        Assert.Equal(0, batch.AttentionMasks[1][^1]);
+    }
+
     // The pair as CrossEncoderReranker prepares it.
     private static long[] Pair(string folder, string query, string passage)
         => TokenizerFactory.CreatePairTokenizer(folder, 64).TokenizePairs([query], [passage]).TokenIds[0];

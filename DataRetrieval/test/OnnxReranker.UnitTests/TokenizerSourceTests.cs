@@ -26,6 +26,9 @@ public class TokenizerSourceTests(RerankerModel model)
 
     private const string VocabTxt = "[PAD]\n[UNK]\n[CLS]\n[SEP]\n[MASK]\nHello\nhello\n";
 
+    // The padding of tokenizer.json with <p>, as Hugging Face tokenizers 0.23 writes it.
+    private const string PaddingOfP = """{ "strategy": "BatchLongest", "direction": "Right", "pad_to_multiple_of": null, "pad_id": 4, "pad_type_id": 0, "pad_token": "<p>" }""";
+
     // The pair ("Hello", "hello") cased, and lower-cased.
     private static readonly long[] Cased = [2, 5, 3, 6, 3];
     private static readonly long[] LowerCased = [2, 6, 3, 6, 3];
@@ -108,6 +111,63 @@ public class TokenizerSourceTests(RerankerModel model)
         {
             Directory.Delete(folder, recursive: true);
         }
+    }
+
+    [Theory]
+    // The pad_token of tokenizer_config.json, or the default one of its class: [PAD] (3) for BertTokenizer.
+    [InlineData("""{ "tokenizer_class": "TokenizersBackend", "pad_token": "<p>" }""", "null", 4)]
+    [InlineData("""{ "tokenizer_class": "BertTokenizer" }""", "null", 3)]
+    // The padding of tokenizer.json, for a generic class and without a configuration.
+    [InlineData("""{ "tokenizer_class": "TokenizersBackend" }""", PaddingOfP, 4)]
+    [InlineData("""{ "tokenizer_class": "PreTrainedTokenizerFast" }""", PaddingOfP, 4)]
+    [InlineData(null, PaddingOfP, 4)]
+    public void PadsABatchAsTransformers(string? config, string padding, long padId)
+    {
+        var batch = Padded(config, padding, pairs: 2);
+
+        Assert.Equal(new long[] { 1, 6, 2, 7, 2, padId }, batch.TokenIds[0]);
+        Assert.Equal(new long[] { 1, 1, 1, 1, 1, 0 }, batch.AttentionMasks[0]);
+    }
+
+    [Theory]
+    // No padding token anywhere; a class whose default padding token this reader does not know; a configuration
+    // that transformers cannot read.
+    [InlineData(null, "null")]
+    [InlineData("""{ "tokenizer_class": "TokenizersBackend" }""", "null")]
+    [InlineData("""{ "tokenizer_class": "GPT2Tokenizer" }""", PaddingOfP)]
+    [InlineData("{", PaddingOfP)]
+    public void RefusesToPadABatchWithoutAPaddingToken(string? config, string padding)
+    {
+        Assert.Throws<NotSupportedException>(() => Padded(config, padding, pairs: 2));
+
+        // One pair has no padding.
+        Assert.Equal(new long[] { 1, 6, 2, 7, 2 }, Padded(config, padding, pairs: 1).TokenIds[0]);
+    }
+
+    // The pairs ("a", "b") and ("a a", "b"), or the first one alone, from a tokenizer.json with [PAD] 3, <p> 4 and
+    // <pad> 5, the given padding, and the given tokenizer_config.json.
+    private static TokenizedBatch Padded(string? config, string padding, int pairs)
+    {
+        string tokenizerJson = """
+            {
+              "version": "1.0", "truncation": null, "padding": PADDING,
+              "added_tokens": [],
+              "normalizer": null,
+              "pre_tokenizer": { "type": "WhitespaceSplit" },
+              "post_processor": { "type": "BertProcessing", "sep": ["[SEP]", 2], "cls": ["[CLS]", 1] },
+              "decoder": null,
+              "model": { "type": "WordPiece", "unk_token": "[UNK]", "continuing_subword_prefix": "##", "max_input_chars_per_word": 100,
+                "vocab": { "[UNK]": 0, "[CLS]": 1, "[SEP]": 2, "[PAD]": 3, "<p>": 4, "<pad>": 5, "a": 6, "b": 7 } }
+            }
+            """.Replace("PADDING", padding);
+        (string, string)[] files = config is null
+            ? [("tokenizer.json", tokenizerJson)]
+            : [("tokenizer.json", tokenizerJson), ("tokenizer_config.json", config)];
+
+        TokenizedBatch? batch = null;
+        InFolder(files, folder => batch = TokenizerFactory.CreatePairTokenizer(folder, 64)
+            .TokenizePairs([.. new[] { "a", "a a" }.Take(pairs)], [.. new[] { "b", "b" }.Take(pairs)]));
+        return batch!;
     }
 
     // The pair ("Hello", "hello") as CrossEncoderReranker prepares it from the path.
