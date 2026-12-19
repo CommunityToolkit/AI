@@ -35,8 +35,8 @@ public sealed class CrossEncoderRerankerOptions
     /// the padding changes the scores of the shorter pairs, so a passage would get a different score
     /// depending on the other passages. One pair at a time gives every passage the same score in every
     /// call, and on a CPU it is not slower; a larger batch can be faster with a full-precision model
-    /// on a GPU. A batch is padded with the padding token of the tokenizer, as transformers pads it: without one,
-    /// a <see cref="BatchSize"/> above 1 throws <see cref="NotSupportedException"/>.
+    /// on a GPU. A batch is padded as transformers pads it, with the padding token of the tokenizer and on its side:
+    /// without a padding token, a <see cref="BatchSize"/> above 1 throws <see cref="NotSupportedException"/>.
     /// </remarks>
     public int BatchSize { get; set; } = 1;
 

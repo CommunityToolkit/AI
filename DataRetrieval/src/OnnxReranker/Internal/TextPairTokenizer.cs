@@ -23,6 +23,9 @@ internal sealed class TokenizedBatch
     }
 }
 
+/// <summary>How transformers pads a batch: with the id of the padding token, on the left or on the right.</summary>
+internal sealed record Padding(int Id, bool Left);
+
 /// <summary>
 /// Tokenizes query-document pairs for cross-encoder models, as the pair template of the tokenizer says, for example
 /// [CLS] query [SEP] document [SEP], with its token type ids.
@@ -32,14 +35,14 @@ internal sealed class TextPairTokenizer
     private readonly TextEncoder _encoder;
     private readonly PairTemplate _template;
     private readonly int _maxTokenLength;
-    private readonly int? _padId;
+    private readonly Padding? _padding;
 
-    public TextPairTokenizer(TextEncoder encoder, PairTemplate template, int maxTokenLength, int? padId)
+    public TextPairTokenizer(TextEncoder encoder, PairTemplate template, int maxTokenLength, Padding? padding)
     {
         _encoder = encoder ?? throw new ArgumentNullException(nameof(encoder));
         _template = template ?? throw new ArgumentNullException(nameof(template));
         _maxTokenLength = maxTokenLength;
-        _padId = padId;
+        _padding = padding;
     }
 
     /// <summary>The ids of a text alone, without special tokens.</summary>
@@ -50,8 +53,8 @@ internal sealed class TextPairTokenizer
     /// </summary>
     /// <remarks>
     /// The pairs are padded to the longest pair of the batch, not to the maximum token length, so a batch of one pair
-    /// has no padding. They are padded with the padding token of the tokenizer, as transformers pads them; a batch of
-    /// more pairs needs one.
+    /// has no padding. They are padded as transformers pads them, with the padding token of the tokenizer and on its
+    /// side; a batch of more pairs needs a padding token.
     /// </remarks>
     public TokenizedBatch TokenizePairs(IReadOnlyList<string> queries, IReadOnlyList<string> documents)
     {
@@ -59,9 +62,9 @@ internal sealed class TextPairTokenizer
             throw new ArgumentException("queries and documents must have the same length.");
 
         int batchSize = queries.Count;
-        if (batchSize > 1 && _padId is null)
+        if (batchSize > 1 && _padding is null)
             throw new NotSupportedException(
-                "The tokenizer has no padding token, which transformers needs to pad a batch of pairs: set BatchSize to 1, or set pad_token in tokenizer_config.json.");
+                "The tokenizer has no padding token, or a padding side that transformers refuses, so it cannot pad a batch of pairs as transformers does: set BatchSize to 1, or set pad_token and padding_side in tokenizer_config.json.");
 
         var pairs = new (List<int> Ids, List<int> TypeIds)[batchSize];
         for (int i = 0; i < batchSize; i++)
@@ -79,15 +82,18 @@ internal sealed class TextPairTokenizer
             var tokenTypeIds = new long[sequenceLength];
             var (ids, typeIds) = pairs[i];
 
+            // The padding goes before the pair on the left side, after it on the right one, with the token type id 0.
+            int padding = sequenceLength - ids.Count;
+            int start = _padding is { Left: true } ? padding : 0;
             for (int s = 0; s < ids.Count; s++)
             {
-                tokenIds[s] = ids[s];
-                attentionMask[s] = 1;
-                tokenTypeIds[s] = typeIds[s];
+                tokenIds[start + s] = ids[s];
+                attentionMask[start + s] = 1;
+                tokenTypeIds[start + s] = typeIds[s];
             }
 
-            for (int s = ids.Count; s < sequenceLength; s++)
-                tokenIds[s] = _padId!.Value;
+            for (int s = 0; s < padding; s++)
+                tokenIds[start == 0 ? ids.Count + s : s] = _padding!.Id;
 
             allTokenIds[i] = tokenIds;
             allAttentionMasks[i] = attentionMask;

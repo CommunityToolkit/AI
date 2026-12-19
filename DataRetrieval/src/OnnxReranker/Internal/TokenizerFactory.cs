@@ -25,17 +25,21 @@ internal static class TokenizerFactory
     private const string ConfigName = "tokenizer_config.json";
     private const string VocabTxtName = "vocab.txt";
 
+    // The tokenizer classes of transformers 5 that pad on the left, unless the configuration or tokenizer.json says otherwise.
+    private static readonly HashSet<string> LeftPaddingClasses =
+        ["CodeLlamaTokenizer", "CohereTokenizer", "ErgoTokenizer", "GemmaTokenizer", "LlamaTokenizer", "Siglip2Tokenizer", "XLNetTokenizer"];
+
     // The SentencePiece models of transformers, in the order of the names it tries.
     private static readonly string[] SentencePieceNames = ["tokenizer.model", "spiece.model", "spm.model", "sentencepiece.bpe.model"];
 
     /// <summary>Reads the tokenizer at the given path and returns the tokenizer of pairs of texts.</summary>
     public static TextPairTokenizer CreatePairTokenizer(string path, int maxTokenLength)
     {
-        var (encoder, template, padId) = Load(path);
-        return new TextPairTokenizer(encoder, template, maxTokenLength, padId);
+        var (encoder, template, padding) = Load(path);
+        return new TextPairTokenizer(encoder, template, maxTokenLength, padding);
     }
 
-    internal static (TextEncoder Encoder, PairTemplate Template, int? PadId) Load(string path)
+    internal static (TextEncoder Encoder, PairTemplate Template, Padding? Padding) Load(string path)
     {
         if (Directory.Exists(path))
             return LoadFolder(path);
@@ -60,7 +64,7 @@ internal static class TokenizerFactory
     }
 
     // A folder: tokenizer.json if it is there, otherwise the files that the class of tokenizer_config.json reads.
-    private static (TextEncoder, PairTemplate, int?) LoadFolder(string folder)
+    private static (TextEncoder, PairTemplate, Padding?) LoadFolder(string folder)
     {
         string tokenizerJson = Path.Combine(folder, TokenizerJsonName);
         if (File.Exists(tokenizerJson))
@@ -108,7 +112,7 @@ internal static class TokenizerFactory
     // tokenizer.json
     // ---------------------------------------------------------------------------------------------------------------
 
-    private static (TextEncoder, PairTemplate, int?) FromTokenizerJson(string path, string? configPath)
+    private static (TextEncoder, PairTemplate, Padding?) FromTokenizerJson(string path, string? configPath)
     {
         using var document = JsonDocument.Parse(File.ReadAllText(path));
         var root = document.RootElement;
@@ -128,36 +132,54 @@ internal static class TokenizerFactory
         };
 
         var addedTokens = ReadAddedTokens(root, vocabulary, size);
-        return (new TextEncoder(addedTokens, normalizer, encodePart), template, IdOfToken(PadToken(root, configPath), addedTokens, vocabulary));
+        return (new TextEncoder(addedTokens, normalizer, encodePart), template, ReadPadding(root, configPath, addedTokens, vocabulary));
     }
 
-    // The token that transformers pads a batch with: the pad_token of tokenizer_config.json, or the default one of
-    // its tokenizer class; for a generic class, and without a configuration, the padding of tokenizer.json. None for
-    // another class, whose default this reader does not know, and for a configuration that cannot be read.
-    private static string? PadToken(JsonElement root, string? configPath)
+    // How transformers pads a batch. The token: the pad_token of tokenizer_config.json, or the default one of its
+    // tokenizer class, or, for a generic class and without a configuration, the padding of tokenizer.json. The side:
+    // the padding_side of the configuration, or the direction of that padding, or the side of the class. None for
+    // another class, whose default padding token this reader does not know, and for a configuration that cannot be read.
+    private static Padding? ReadPadding(JsonElement root, string? configPath, IReadOnlyList<AddedToken> addedTokens, IReadOnlyDictionary<string, int> vocabulary)
     {
-        string? padding = Property(root, "padding") is { } value ? OptionalString(value, "pad_token") : null;
-        if (configPath is null || !File.Exists(configPath))
-            return padding;
-
-        Config? config;
-        try
+        var padding = Property(root, "padding");
+        Config? config = null;
+        if (configPath is not null && File.Exists(configPath))
         {
-            config = Config.Read(configPath);
-        }
-        catch (JsonException)
-        {
-            return null;
+            try
+            {
+                config = Config.Read(configPath);
+            }
+            catch (JsonException)
+            {
+                return null;
+            }
         }
 
-        return config!.Token("pad_token") ?? config.TokenizerClass switch
+        string tokenizerClass = config?.TokenizerClass ?? string.Empty;
+        string? token = config?.Token("pad_token") ?? tokenizerClass switch
         {
             "BertTokenizer" or "DistilBertTokenizer" or "ElectraTokenizer" or "DebertaTokenizer" or "DebertaV2Tokenizer" => "[PAD]",
             "RobertaTokenizer" or "XLMRobertaTokenizer" or "CamembertTokenizer" or "AlbertTokenizer" or "MPNetTokenizer" => "<pad>",
-            "" or "PreTrainedTokenizer" or "TokenizersBackend" => padding,
+            "" or "PreTrainedTokenizer" or "TokenizersBackend" => padding is { } value ? OptionalString(value, "pad_token") : null,
             _ => null,
         };
+
+        // tokenizer.json writes "Left" and "Right", which transformers reads as "left" and "right".
+        string? side = config?.String("padding_side") ?? (padding is { } json ? OptionalString(json, "direction")?.ToLowerInvariant() : null);
+        return PaddingOf(IdOfToken(token, addedTokens, vocabulary), side, tokenizerClass);
     }
+
+    // The padding with a token, on the given side, or on the side of the tokenizer class: the left for the classes of
+    // transformers 5 that pad there, the right for the others. None without a token, or with another side, which
+    // transformers refuses.
+    private static Padding? PaddingOf(int? id, string? side, string tokenizerClass)
+        => id is null ? null
+            : (side ?? (LeftPaddingClasses.Contains(tokenizerClass) ? "left" : "right")) switch
+            {
+                "left" => new Padding(id.Value, Left: true),
+                "right" => new Padding(id.Value, Left: false),
+                _ => null,
+            };
 
     // The id of a token: as an added token, or in the vocabulary of the model. Null when the tokenizer does not have it.
     private static int? IdOfToken(string? token, IReadOnlyList<AddedToken> addedTokens, IReadOnlyDictionary<string, int> vocabulary)
@@ -441,7 +463,7 @@ internal static class TokenizerFactory
 
     // vocab.txt as the BertTokenizer of transformers reads it: lower-cased unless do_lower_case is false, with the
     // accents stripped when lower-casing unless strip_accents says otherwise, and [CLS] A [SEP] B [SEP].
-    private static (TextEncoder, PairTemplate, int?) FromVocabTxt(string path, Config? config)
+    private static (TextEncoder, PairTemplate, Padding?) FromVocabTxt(string path, Config? config)
     {
         var vocabulary = new Dictionary<string, int>(StringComparer.Ordinal);
         int line = 0;
@@ -464,12 +486,12 @@ internal static class TokenizerFactory
             ("unk_token", "[UNK]"), ("sep_token", "[SEP]"), ("pad_token", "[PAD]"), ("cls_token", "[CLS]"), ("mask_token", "[MASK]"));
 
         return (new TextEncoder(addedTokens, normalizer, TextEncoder.WordByWord(new BertWordSplitter(), wordPiece.Encode)), template,
-            IdOfToken(config?.Token("pad_token") ?? "[PAD]", addedTokens, vocabulary));
+            PaddingOf(IdOfToken(config?.Token("pad_token") ?? "[PAD]", addedTokens, vocabulary), config?.String("padding_side"), config?.TokenizerClass ?? string.Empty));
     }
 
     // The vocab.json and merges.txt of a byte-level BPE: RoBERTa (<s> A </s></s> B </s>) or DeBERTa, which transformers 5
     // gives the same pair with its own tokens ([CLS] A [SEP][SEP] B [SEP]), with the token type id 0 for all.
-    private static (TextEncoder, PairTemplate, int?) FromBpeFiles(string folder, Config config)
+    private static (TextEncoder, PairTemplate, Padding?) FromBpeFiles(string folder, Config config)
     {
         string mergesPath = Path.Combine(folder, "merges.txt");
         if (!File.Exists(mergesPath))
@@ -491,7 +513,7 @@ internal static class TokenizerFactory
                 ("pad_token", "[PAD]"), ("cls_token", "[CLS]"), ("mask_token", "[MASK]"));
 
         return (new TextEncoder(addedTokens, normalizer: null, (part, ids) => ids.AddRange(tokenizer.EncodeToIds(part))), template,
-            IdOfToken(config.Token("pad_token") ?? (roberta ? "<pad>" : "[PAD]"), addedTokens, vocabulary));
+            PaddingOf(IdOfToken(config.Token("pad_token") ?? (roberta ? "<pad>" : "[PAD]"), addedTokens, vocabulary), config.String("padding_side"), config.TokenizerClass));
     }
 
     // The special tokens that transformers matches in a text, in the order in which it adds them: the tokens of
@@ -631,6 +653,8 @@ internal static class TokenizerFactory
         }
 
         public bool? Boolean(string name) => OptionalBoolean(_root, name);
+
+        public string? String(string name) => OptionalString(_root, name);
 
         // A token of the configuration, written as a string or as an added token with its content.
         public string? Token(string name) => AddedToken(name)?.Content;
