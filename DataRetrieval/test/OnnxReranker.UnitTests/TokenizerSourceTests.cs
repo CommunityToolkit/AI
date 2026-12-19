@@ -165,6 +165,9 @@ public class TokenizerSourceTests(RerankerModel model)
     [InlineData("""{ "tokenizer_class": "TokenizersBackend" }""", "null")]
     [InlineData("""{ "tokenizer_class": "GPT2Tokenizer" }""", PaddingOfP)]
     [InlineData("{", PaddingOfP)]
+    // A pad_token written as null, which is no padding token for any class.
+    [InlineData("""{ "tokenizer_class": "TokenizersBackend", "pad_token": null }""", PaddingOfP)]
+    [InlineData("""{ "tokenizer_class": "BertTokenizer", "pad_token": null }""", "null")]
     // A padding side that transformers refuses.
     [InlineData("""{ "tokenizer_class": "BertTokenizer", "padding_side": "Left" }""", "null")]
     public void RefusesABatchThatTransformersCannotPad(string? config, string padding)

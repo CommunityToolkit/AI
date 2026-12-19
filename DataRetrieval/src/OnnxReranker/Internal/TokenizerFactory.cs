@@ -156,7 +156,7 @@ internal static class TokenizerFactory
         }
 
         string tokenizerClass = config?.TokenizerClass ?? string.Empty;
-        string? token = config?.Token("pad_token") ?? tokenizerClass switch
+        string? token = config is not null && config.Writes("pad_token") ? config.Token("pad_token") : tokenizerClass switch
         {
             "BertTokenizer" or "DistilBertTokenizer" or "ElectraTokenizer" or "DebertaTokenizer" or "DebertaV2Tokenizer" => "[PAD]",
             "RobertaTokenizer" or "XLMRobertaTokenizer" or "CamembertTokenizer" or "AlbertTokenizer" or "MPNetTokenizer" => "<pad>",
@@ -477,16 +477,16 @@ internal static class TokenizerFactory
             config?.Boolean("strip_accents") ?? lowerCase,
             lowerCase);
 
-        string unknown = config?.Token("unk_token") ?? "[UNK]";
+        string unknown = RequiredToken(config, "unk_token", "[UNK]", path);
         var wordPiece = new WordPieceModel(vocabulary, unknown, "##", 100);
         var template = PairTemplate.Bert(
-            IdOf(vocabulary, config?.Token("cls_token") ?? "[CLS]", path),
-            IdOf(vocabulary, config?.Token("sep_token") ?? "[SEP]", path));
+            IdOf(vocabulary, RequiredToken(config, "cls_token", "[CLS]", path), path),
+            IdOf(vocabulary, RequiredToken(config, "sep_token", "[SEP]", path), path));
         var addedTokens = SpecialTokens(config, vocabulary, ("bos_token", null), ("eos_token", null),
             ("unk_token", "[UNK]"), ("sep_token", "[SEP]"), ("pad_token", "[PAD]"), ("cls_token", "[CLS]"), ("mask_token", "[MASK]"));
 
         return (new TextEncoder(addedTokens, normalizer, TextEncoder.WordByWord(new BertWordSplitter(), wordPiece.Encode)), template,
-            PaddingOf(IdOfToken(config?.Token("pad_token") ?? "[PAD]", addedTokens, vocabulary), config?.String("padding_side"), config?.TokenizerClass ?? string.Empty));
+            PaddingOf(IdOfToken(NamedToken(config, "pad_token", "[PAD]")?.Content, addedTokens, vocabulary), config?.String("padding_side"), config?.TokenizerClass ?? string.Empty));
     }
 
     // The vocab.json and merges.txt of a byte-level BPE: RoBERTa (<s> A </s></s> B </s>) or DeBERTa, which transformers 5
@@ -503,8 +503,8 @@ internal static class TokenizerFactory
         var tokenizer = CreateByteLevelBpe(vocabulary, merges, config.Boolean("add_prefix_space") ?? false, useRegex: true);
 
         bool roberta = config.TokenizerClass == "RobertaTokenizer";
-        string cls = config.Token("cls_token") ?? (roberta ? "<s>" : "[CLS]");
-        string sep = config.Token("sep_token") ?? (roberta ? "</s>" : "[SEP]");
+        string cls = RequiredToken(config, "cls_token", roberta ? "<s>" : "[CLS]", folder);
+        string sep = RequiredToken(config, "sep_token", roberta ? "</s>" : "[SEP]", folder);
         var template = PairTemplate.Roberta(IdOf(vocabulary, cls, folder), IdOf(vocabulary, sep, folder));
         var addedTokens = roberta
             ? SpecialTokens(config, vocabulary, ("bos_token", "<s>"), ("eos_token", "</s>"), ("unk_token", "<unk>"), ("sep_token", "</s>"),
@@ -513,7 +513,7 @@ internal static class TokenizerFactory
                 ("pad_token", "[PAD]"), ("cls_token", "[CLS]"), ("mask_token", "[MASK]"));
 
         return (new TextEncoder(addedTokens, normalizer: null, (part, ids) => ids.AddRange(tokenizer.EncodeToIds(part))), template,
-            PaddingOf(IdOfToken(config.Token("pad_token") ?? (roberta ? "<pad>" : "[PAD]"), addedTokens, vocabulary), config.String("padding_side"), config.TokenizerClass));
+            PaddingOf(IdOfToken(NamedToken(config, "pad_token", roberta ? "<pad>" : "[PAD]")?.Content, addedTokens, vocabulary), config.String("padding_side"), config.TokenizerClass));
     }
 
     // The special tokens that transformers matches in a text, in the order in which it adds them: the tokens of
@@ -525,7 +525,7 @@ internal static class TokenizerFactory
     {
         var special = (config?.DecoderTokens() ?? [])
             .Concat(named
-                .Select(token => config?.AddedToken(token.Name) ?? (token.Default is { } content ? new AddedToken(content, -1) : null))
+                .Select(token => NamedToken(config, token.Name, token.Default))
                 .OfType<AddedToken>())
             .Concat(config?.ExtraSpecialTokens() ?? []);
         var tokens = new Dictionary<string, AddedToken>(StringComparer.Ordinal);
@@ -544,6 +544,18 @@ internal static class TokenizerFactory
 
         return [.. tokens.Values];
     }
+
+    // A named special token: the one that tokenizer_config.json writes, or the default one of the tokenizer class when
+    // it writes none. Written as null, there is no such token, as in transformers.
+    private static AddedToken? NamedToken(Config? config, string name, string? defaultContent)
+        => config is not null && config.Writes(name) ? config.AddedToken(name)
+            : defaultContent is null ? null
+            : new AddedToken(defaultContent, -1);
+
+    // A named token that the pair or the model needs. Written as null, transformers cannot read the tokenizer, or, for
+    // the separators of BERT, puts the ids 2 and 3 in the pair whatever tokens they are: it is refused.
+    private static string RequiredToken(Config? config, string name, string defaultContent, string path)
+        => NamedToken(config, name, defaultContent)?.Content ?? throw Unsupported(path, $"a {name} written as null");
 
     private static int IdOf(IReadOnlyDictionary<string, int> vocabulary, string token, string path)
         => vocabulary.TryGetValue(token, out int id)
@@ -656,6 +668,9 @@ internal static class TokenizerFactory
         }
 
         public bool? Boolean(string name) => OptionalBoolean(_root, name);
+
+        // Whether the configuration writes a property, also as null.
+        public bool Writes(string name) => _root.TryGetProperty(name, out _);
 
         public string? String(string name) => OptionalString(_root, name);
 
