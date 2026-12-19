@@ -128,6 +128,9 @@ public class SentencePieceTokenizerTests(TokenizerFiles files)
     // A grapheme shorter than six UTF-8 bytes becomes what the character map gives its shortest prefix: "e" and the
     // first accent are "é", and the second accent goes.
     [InlineData("e\u0301\u0301 double combining", new[] { 14287, 1664, 8208 })]
+    // With U+1DF6, a mark of Unicode 10, the grapheme is six bytes long and looked up one character at a time: "e" and
+    // the accent stay.
+    [InlineData("e\u0301\u1DF6 kavyka", new[] { 865, 79139, 3, 7478, 19124, 4254 })]
     // [UNK] is matched in the normalized text, where the full-width ［UNK］ is [UNK].
     [InlineData("[UNK] and [unk] and \uFF3BUNK\uFF3D", new[] { 3, 263, 647, 38838, 592, 263, 507, 3 })]
     public void EncodesADebertaTextAsHuggingFaceTokenizers(string text, int[] ids)

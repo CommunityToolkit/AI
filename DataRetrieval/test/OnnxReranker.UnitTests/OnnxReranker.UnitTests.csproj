@@ -3,6 +3,9 @@
     <IsTestProject>true</IsTestProject>
     <AssemblyName>CommunityToolkit.DataRetrieval.OnnxReranker.UnitTests</AssemblyName>
     <RootNamespace>$(AssemblyName)</RootNamespace>
+    <!-- The tokenizers must not need the globalization data of the runtime, which containers and native AOT apps often
+         leave out: the tests run without it on Linux, and with it on Windows. -->
+    <InvariantGlobalization Condition="!$([MSBuild]::IsOSPlatform('Windows'))">true</InvariantGlobalization>
     <!-- On .NET Framework, the native runtime of Microsoft.ML.OnnxRuntime is copied for x64, not for AnyCPU. -->
     <PlatformTarget Condition="$([MSBuild]::GetTargetFrameworkIdentifier('$(TargetFramework)')) == '.NETFramework'">x64</PlatformTarget>
   </PropertyGroup>

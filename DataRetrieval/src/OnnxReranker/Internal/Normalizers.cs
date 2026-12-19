@@ -1,7 +1,6 @@
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
-using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -14,29 +13,33 @@ internal abstract class TextNormalizer
 {
     public abstract string Normalize(string text);
 
-    // The lower case of each character, as char::to_lowercase of Rust: U+0130 (capital I with a dot) becomes "i" and
-    // the combining dot U+0307.
+    // The lower case of each character, as char::to_lowercase of Rust gives it.
     internal static string LowerCase(string text)
-        => (text.IndexOf('\u0130') < 0 ? text : text.Replace("\u0130", "i\u0307")).ToLowerInvariant();
-
-    // The text without its non-spacing marks, or without all its marks.
-    internal static string WithoutMarks(string text, bool spacingAndEnclosingToo)
     {
         var builder = new StringBuilder(text.Length);
-        for (int i = 0; i < text.Length; i += CodePointLength(text, i))
+        for (int index = 0; index < text.Length;)
         {
-            var category = CharUnicodeInfo.GetUnicodeCategory(text, i);
-            bool mark = category == UnicodeCategory.NonSpacingMark
-                || (spacingAndEnclosingToo && category is UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark);
-            if (!mark)
-                builder.Append(text, i, CodePointLength(text, i));
+            UnicodeTables.AppendLowerCase(builder, UnicodeTables.CodePointAt(text, index, out int length));
+            index += length;
         }
 
         return builder.ToString();
     }
 
-    internal static int CodePointLength(string text, int index)
-        => char.IsHighSurrogate(text[index]) && index + 1 < text.Length && char.IsLowSurrogate(text[index + 1]) ? 2 : 1;
+    // The text without the characters that have one of the given properties.
+    internal static string Without(string text, CharacterProperties properties)
+    {
+        var builder = new StringBuilder(text.Length);
+        for (int index = 0; index < text.Length;)
+        {
+            if (!UnicodeTables.Has(UnicodeTables.CodePointAt(text, index, out int length), properties))
+                builder.Append(text, index, length);
+
+            index += length;
+        }
+
+        return builder.ToString();
+    }
 }
 
 /// <summary>A Sequence normalizer: each normalizer in its order.</summary>
@@ -60,51 +63,35 @@ internal sealed class BertNormalizer(bool cleanText, bool handleChineseChars, bo
     public override string Normalize(string text)
     {
         var builder = new StringBuilder(text.Length);
-        for (int i = 0; i < text.Length; i += CodePointLength(text, i))
+        for (int index = 0; index < text.Length;)
         {
-            int width = CodePointLength(text, i);
-            int codePoint = width == 2 ? char.ConvertToUtf32(text[i], text[i + 1]) : text[i];
-
-            if (cleanText && (codePoint is 0 or 0xFFFD || IsControl(codePoint, CharUnicodeInfo.GetUnicodeCategory(text, i))))
+            int codePoint = UnicodeTables.CodePointAt(text, index, out int length);
+            if (cleanText && UnicodeTables.Has(codePoint, CharacterProperties.BertControl))
             {
                 // removed
             }
-            else if (cleanText && IsWhiteSpace(codePoint))
+            else if (cleanText && UnicodeTables.Has(codePoint, CharacterProperties.BertWhiteSpace))
             {
                 builder.Append(' ');
             }
-            else if (handleChineseChars && IsChinese(codePoint))
+            else if (handleChineseChars && UnicodeTables.Has(codePoint, CharacterProperties.Chinese))
             {
-                builder.Append(' ').Append(text, i, width).Append(' ');
+                builder.Append(' ').Append(text, index, length).Append(' ');
             }
             else
             {
-                builder.Append(text, i, width);
+                builder.Append(text, index, length);
             }
+
+            index += length;
         }
 
         string result = builder.ToString();
         if (stripAccents)
-            result = WithoutMarks(result.Normalize(NormalizationForm.FormD), spacingAndEnclosingToo: false);
+            result = Without(UnicodeTables.Normalize(result, compatibility: false, compose: false), CharacterProperties.NonSpacingMark);
 
         return lowerCase ? LowerCase(result) : result;
     }
-
-    // \t, \n and \r are control characters that count as white space.
-    private static bool IsWhiteSpace(int codePoint)
-        => codePoint is '\t' or '\n' or '\r' || (codePoint <= char.MaxValue && char.IsWhiteSpace((char)codePoint));
-
-    // The "other" categories: control, format, surrogate, private use and unassigned.
-    private static bool IsControl(int codePoint, UnicodeCategory category)
-        => codePoint is not ('\t' or '\n' or '\r')
-            && category is UnicodeCategory.Control or UnicodeCategory.Format or UnicodeCategory.Surrogate
-                or UnicodeCategory.OtherNotAssigned or UnicodeCategory.PrivateUse;
-
-    // The CJK Unified Ideographs blocks, as in BERT.
-    private static bool IsChinese(int codePoint)
-        => codePoint is (>= 0x4E00 and <= 0x9FFF) or (>= 0x3400 and <= 0x4DBF) or (>= 0x20000 and <= 0x2A6DF)
-            or (>= 0x2A700 and <= 0x2B73F) or (>= 0x2B740 and <= 0x2B81F) or (>= 0x2B920 and <= 0x2CEAF)
-            or (>= 0xF900 and <= 0xFAFF) or (>= 0x2F800 and <= 0x2FA1F);
 }
 
 /// <summary>The Lowercase normalizer.</summary>
@@ -118,19 +105,31 @@ internal sealed class LowercaseNormalizer : TextNormalizer
 /// </summary>
 internal sealed class StripAccentsNormalizer : TextNormalizer
 {
-    public override string Normalize(string text) => WithoutMarks(text, spacingAndEnclosingToo: true);
+    public override string Normalize(string text) => Without(text, CharacterProperties.CombiningMark);
 }
 
-/// <summary>The NFC, NFD, NFKC and NFKD normalizers.</summary>
-internal sealed class UnicodeFormNormalizer(NormalizationForm form) : TextNormalizer
+/// <summary>The NFD and NFKD normalizers, and the NFC and NFKC ones when <paramref name="compose"/> is set.</summary>
+internal sealed class UnicodeFormNormalizer(bool compatibility, bool compose) : TextNormalizer
 {
-    public override string Normalize(string text) => text.Normalize(form);
+    public override string Normalize(string text) => UnicodeTables.Normalize(text, compatibility, compose);
 }
 
 /// <summary>The Strip normalizer: the white space at the start, at the end, or at both.</summary>
 internal sealed class StripNormalizer(bool left, bool right) : TextNormalizer
 {
-    public override string Normalize(string text) => left && right ? text.Trim() : left ? text.TrimStart() : right ? text.TrimEnd() : text;
+    // White space is in the Basic Multilingual Plane, so each character is a code point here.
+    public override string Normalize(string text)
+    {
+        int start = 0;
+        int end = text.Length;
+        while (left && start < end && UnicodeTables.Has(text[start], CharacterProperties.WhiteSpace))
+            start++;
+
+        while (right && end > start && UnicodeTables.Has(text[end - 1], CharacterProperties.WhiteSpace))
+            end--;
+
+        return text.Substring(start, end - start);
+    }
 }
 
 /// <summary>The Prepend normalizer: a string before a text that is not empty.</summary>
@@ -220,7 +219,7 @@ internal sealed class PrecompiledNormalizer : TextNormalizer
         int index = 0;
         while (index < text.Length)
         {
-            int length = Graphemes.Length(text, index);
+            int length = UnicodeTables.GraphemeLength(text, index);
             string grapheme = text.Substring(index, length);
             if (Encoding.UTF8.GetByteCount(grapheme) < 6 && Transform(grapheme) is { } whole)
             {
@@ -228,9 +227,9 @@ internal sealed class PrecompiledNormalizer : TextNormalizer
             }
             else
             {
-                for (int i = 0; i < grapheme.Length; i += CodePointLength(grapheme, i))
+                for (int i = 0; i < grapheme.Length; i += UnicodeTables.CodePointLength(grapheme, i))
                 {
-                    string part = grapheme.Substring(i, CodePointLength(grapheme, i));
+                    string part = grapheme.Substring(i, UnicodeTables.CodePointLength(grapheme, i));
                     if (Transform(part) is { } normalized)
                         (builder ??= new StringBuilder(text, 0, index + i, text.Length)).Append(normalized);
                     else
@@ -284,49 +283,4 @@ internal sealed class PrecompiledNormalizer : TextNormalizer
 
         return Encoding.UTF8.GetString(_normalized, index, end - index);
     }
-}
-
-/// <summary>
-/// The extended grapheme clusters of Unicode, which the Precompiled normalizer looks up. Only the clusters shorter
-/// than 6 bytes in UTF-8 change the result: a carriage return with its line feed, or a character with the marks and
-/// joiners that follow it.
-/// </summary>
-internal static class Graphemes
-{
-    public static int Length(string text, int index)
-    {
-#if NET
-        return StringInfo.GetNextTextElementLength(text, index);
-#else
-        if (text[index] == '\r')
-            return index + 1 < text.Length && text[index + 1] == '\n' ? 2 : 1;
-
-        int length = TextNormalizer.CodePointLength(text, index);
-        if (IsControl(text, index))
-            return length;
-
-        while (index + length < text.Length && Extends(text, index + length))
-            length += TextNormalizer.CodePointLength(text, index + length);
-
-        return length;
-#endif
-    }
-
-#if !NET
-    private static bool IsControl(string text, int index)
-        => text[index] is not ('\u200c' or '\u200d')
-            && CharUnicodeInfo.GetUnicodeCategory(text, index) is UnicodeCategory.Control or UnicodeCategory.Format
-                or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator;
-
-    private static bool Extends(string text, int index)
-    {
-        if (text[index] is '\u200c' or '\u200d')
-            return true;
-
-        int codePoint = char.ConvertToUtf32(text, index);
-        return codePoint is (>= 0x1F3FB and <= 0x1F3FF) or (>= 0xE0020 and <= 0xE007F)
-            || CharUnicodeInfo.GetUnicodeCategory(text, index) is UnicodeCategory.NonSpacingMark
-                or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark;
-    }
-#endif
 }

@@ -66,7 +66,7 @@ internal sealed class WordPieceModel
     private static int CodePoints(string text)
     {
         int count = 0;
-        for (int i = 0; i < text.Length; i += TextNormalizer.CodePointLength(text, i))
+        for (int i = 0; i < text.Length; i += UnicodeTables.CodePointLength(text, i))
             count++;
 
         return count;
@@ -128,7 +128,7 @@ internal sealed class UnigramModel
         while (position < length)
         {
             double scoreHere = score[position];
-            int characterLength = TextNormalizer.CodePointLength(word, position);
+            int characterLength = UnicodeTables.CodePointLength(word, position);
             bool hasSingleCharacter = false;
             int longest = Math.Min(_longestPiece, length - position);
             for (int pieceLength = 1; pieceLength <= longest; pieceLength++)

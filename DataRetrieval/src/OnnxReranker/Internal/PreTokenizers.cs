@@ -1,8 +1,6 @@
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
-using System.Globalization;
-
 namespace CommunityToolkit.DataRetrieval.OnnxReranker.Internal;
 
 /// <summary>
@@ -35,12 +33,13 @@ internal sealed class SequenceSplitter(IReadOnlyList<WordSplitter> splitters) : 
 /// <summary>The WhitespaceSplit pre-tokenizer: words end at white space, which goes.</summary>
 internal sealed class WhitespaceSplitter : WordSplitter
 {
+    // White space is in the Basic Multilingual Plane, so each character is a code point here.
     public override void Split(string text, List<string> words)
     {
         int start = -1;
         for (int i = 0; i <= text.Length; i++)
         {
-            if (i < text.Length && !char.IsWhiteSpace(text[i]))
+            if (i < text.Length && !UnicodeTables.Has(text[i], CharacterProperties.WhiteSpace))
             {
                 if (start < 0)
                     start = i;
@@ -64,25 +63,24 @@ internal sealed class BertWordSplitter : WordSplitter
     public override void Split(string text, List<string> words)
     {
         int start = -1;
-        for (int i = 0; i < text.Length; i++)
+        for (int index = 0; index < text.Length;)
         {
-            if (char.IsWhiteSpace(text[i]))
+            int codePoint = UnicodeTables.CodePointAt(text, index, out int length);
+            if (UnicodeTables.Has(codePoint, CharacterProperties.WhiteSpace))
             {
-                EndWord(i);
-                continue;
+                EndWord(index);
+            }
+            else if (UnicodeTables.Has(codePoint, CharacterProperties.Punctuation))
+            {
+                EndWord(index);
+                words.Add(text.Substring(index, length));
+            }
+            else if (start < 0)
+            {
+                start = index;
             }
 
-            if (IsPunctuation(text, i))
-            {
-                int width = TextNormalizer.CodePointLength(text, i);
-                EndWord(i);
-                words.Add(text.Substring(i, width));
-                i += width - 1;
-                continue;
-            }
-
-            if (start < 0)
-                start = i;
+            index += length;
         }
 
         EndWord(text.Length);
@@ -95,17 +93,6 @@ internal sealed class BertWordSplitter : WordSplitter
                 start = -1;
             }
         }
-    }
-
-    private static bool IsPunctuation(string text, int index)
-    {
-        char c = text[index];
-        if (c < 128)
-            return c is (>= '!' and <= '/') or (>= ':' and <= '@') or (>= '[' and <= '`') or (>= '{' and <= '~');
-
-        return CharUnicodeInfo.GetUnicodeCategory(text, index) is UnicodeCategory.ConnectorPunctuation or UnicodeCategory.DashPunctuation
-            or UnicodeCategory.OpenPunctuation or UnicodeCategory.ClosePunctuation or UnicodeCategory.InitialQuotePunctuation
-            or UnicodeCategory.FinalQuotePunctuation or UnicodeCategory.OtherPunctuation;
     }
 }
 
@@ -137,4 +124,61 @@ internal sealed class MetaspaceSplitter(char replacement, bool prepend, bool spl
             }
         }
     }
+}
+
+/// <summary>
+/// The words of the ByteLevel pre-tokenizer, which the regular expression of GPT-2 finds:
+/// 's|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+, with the letters, the numbers
+/// and the white space of Hugging Face tokenizers.
+/// </summary>
+internal static class ByteLevelWords
+{
+    public static IEnumerable<(int Offset, int Length)> Find(string text)
+    {
+        for (int start = 0; start < text.Length;)
+        {
+            int length = WordLength(text, start);
+            yield return (start, length);
+            start += length;
+        }
+    }
+
+    private static int WordLength(string text, int start)
+    {
+        if (text[start] == '\'' && start + 1 < text.Length)
+        {
+            if (text[start + 1] is 's' or 't' or 'm' or 'd')
+                return 2;
+
+            if (start + 2 < text.Length && (text[start + 1], text[start + 2]) is ('r', 'e') or ('v', 'e') or ('l', 'l'))
+                return 3;
+        }
+
+        // A space, if a letter, a number or another character but white space follows it, then a run of the same kind.
+        int index = text[start] == ' ' && start + 1 < text.Length ? start + 1 : start;
+        var kind = KindAt(text, index, out int length);
+        if (kind != CharacterProperties.WhiteSpace)
+        {
+            do
+            {
+                index += length;
+            }
+            while (index < text.Length && KindAt(text, index, out length) == kind);
+
+            return index - start;
+        }
+
+        // White space: all of it at the end of the text; before a word, all but its last character, which goes with
+        // the word when it is a space, or is a word of its own.
+        int end = start;
+        while (end < text.Length && UnicodeTables.Has(text[end], CharacterProperties.WhiteSpace))
+            end++;
+
+        return end == text.Length || end - start == 1 ? end - start : end - start - 1;
+    }
+
+    // A letter, a number, white space, or another character (None): a character is one of them only.
+    private static CharacterProperties KindAt(string text, int index, out int length)
+        => UnicodeTables.PropertiesOf(UnicodeTables.CodePointAt(text, index, out length))
+            & (CharacterProperties.Letter | CharacterProperties.Number | CharacterProperties.WhiteSpace);
 }

@@ -34,6 +34,8 @@ IReadOnlyList<RetrievalChunk> reranked = await reranker.RerankAsync("How do I re
   reproduce exactly is refused. Without it, BERT (`vocab.txt`) and byte-level BPE (`vocab.json` and `merges.txt`)
   files are read. SentencePiece models, such as the BGE re-rankers, need their `tokenizer.json`:
   `AutoTokenizer.from_pretrained(folder).save_pretrained(folder)` writes it.
+- The tokenizer reads the characters with the Unicode data of Hugging Face tokenizers, not with that of .NET, so
+  the ids are the same on every runtime, in the invariant globalization mode too.
 - `RerankScore` is a sigmoid of the logit of the model, between 0 and 1; with `ApplySigmoid = false`
   it is the raw logit of the model.
 - A pair longer than `MaxTokenLength` (512) loses tokens from its longer text first; the separators stay.
