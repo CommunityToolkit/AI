@@ -139,20 +139,7 @@ public class CrossEncoderReranker : RetrievalResultProcessor, IReranker, IDispos
             if (_session != null && _pairTokenizer != null)
                 return;
 
-            var tokenizer = TokenizerFactory.LoadTokenizer(_options.TokenizerPath);
-            var (bosId, sepId, doubleSep) = TokenizerFactory.DiscoverSpecialTokens(_options.TokenizerPath);
-
-            if (bosId == null || sepId == null)
-                throw new InvalidOperationException(
-                    "Could not determine BOS/CLS and SEP token IDs for text-pair tokenization. " +
-                    "Ensure the tokenizer directory contains a tokenizer_config.json with cls_token/sep_token " +
-                    "or a recognized tokenizer_class.");
-
-            _pairTokenizer = new TextPairTokenizer(
-                tokenizer, _options.MaxTokenLength, bosId.Value, sepId.Value, doubleSep,
-                TokenizerFactory.DiscoverNormalization(_options.TokenizerPath),
-                TokenizerFactory.DiscoverAddedTokens(_options.TokenizerPath),
-                TokenizerFactory.DiscoverTrailingSpaceToken(_options.TokenizerPath));
+            _pairTokenizer = TokenizerFactory.CreatePairTokenizer(_options.TokenizerPath, _options.MaxTokenLength);
 
             _session = new OnnxModelSession(
                 _options.ModelPath, _options.GpuDeviceId, _options.FallbackToCpu, _options.PreferredOutputNames);

@@ -1,7 +1,6 @@
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
-using System.Text;
 using System.Text.Json;
 using CommunityToolkit.DataRetrieval.OnnxReranker.Internal;
 
@@ -12,31 +11,27 @@ public class TokenizerFactoryTests(RerankerModel model)
     [Fact]
     public void ReadsTheByteLevelBpeOfTokenizerJson()
     {
-        var tokenizer = TokenizerFactory.LoadTokenizer(model.TokenizerPath);
-
-        var ids = tokenizer.EncodeToIds("Hello world");
+        var ids = TokenizerFactory.CreatePairTokenizer(model.TokenizerPath, 64).Encode("Hello world");
 
         // Byte-level BPE writes the space before "world" as "Ġ".
         Assert.Equal([VocabularyId("Hello"), VocabularyId("Ġworld")], ids);
     }
 
     [Fact]
-    public void FindsTheSeparatorsOfAModernBertTokenizer()
+    public void TakesThePairTemplateOfAModernBertTokenizer()
     {
-        var (bos, sep, doubleSeparator) = TokenizerFactory.DiscoverSpecialTokens(model.TokenizerPath);
+        // As Hugging Face tokenizers 0.23.3 encodes ("Hello", "world"): [CLS] Hello [SEP] world [SEP], with the
+        // token type id 0 for all, as the post_processor of tokenizer.json says.
+        var batch = TokenizerFactory.CreatePairTokenizer(model.TokenizerPath, 64).TokenizePairs(["Hello"], ["world"]);
 
-        Assert.Equal(50281, bos);
-        Assert.Equal(50282, sep);
-        Assert.False(doubleSeparator);
+        Assert.Equal(new long[] { 50281, 12092, 50282, 10186, 50282 }, batch.TokenIds[0]);
+        Assert.Equal(new long[] { 0, 0, 0, 0, 0 }, batch.TokenTypeIds[0]);
     }
 
     [Fact]
     public void AppliesTheNfcNormalizerOfTokenizerJson()
     {
-        Assert.Equal(NormalizationForm.FormC, TokenizerFactory.DiscoverNormalization(model.TokenizerPath));
-
-        var pairs = new TextPairTokenizer(
-            TokenizerFactory.LoadTokenizer(model.TokenizerPath), 64, 50281, 50282, normalization: NormalizationForm.FormC);
+        var pairs = TokenizerFactory.CreatePairTokenizer(model.TokenizerPath, 64);
         var composed = pairs.TokenizePairs(["caf\u00e9"], ["cr\u00e8me br\u00fbl\u00e9e"]);
         var decomposed = pairs.TokenizePairs(["cafe\u0301"], ["cre\u0300me bru\u0302le\u0301e"]);
 
@@ -51,11 +46,7 @@ public class TokenizerFactoryTests(RerankerModel model)
     {
         // The ids that Hugging Face tokenizers gives: ModernBERT has tokens of 2 to 24 spaces and special tokens
         // that are matched in the text before the byte-level BPE, the longest at the leftmost place.
-        var pairs = new TextPairTokenizer(
-            TokenizerFactory.LoadTokenizer(model.TokenizerPath), 64, 50281, 50282,
-            addedTokens: TokenizerFactory.DiscoverAddedTokens(model.TokenizerPath));
-
-        Assert.Equal(ids, pairs.TokenizePairs([query], [passage]).TokenIds[0]);
+        Assert.Equal(ids, TokenizerFactory.CreatePairTokenizer(model.TokenizerPath, 64).TokenizePairs([query], [passage]).TokenIds[0]);
     }
 
     private int VocabularyId(string token)
@@ -74,10 +65,9 @@ public class TokenizerFactoryTests(RerankerModel model)
         {
             File.Copy(Path.Combine(model.TokenizerPath, "tokenizer.json"), Path.Combine(folder, "tokenizer.json"));
 
-            var (bos, sep, doubleSeparator) = TokenizerFactory.DiscoverSpecialTokens(folder);
-            Assert.Equal(50281, bos);
-            Assert.Equal(50282, sep);
-            Assert.False(doubleSeparator);
+            Assert.Equal(
+                new long[] { 50281, 12092, 50282, 10186, 50282 },
+                TokenizerFactory.CreatePairTokenizer(folder, 64).TokenizePairs(["Hello"], ["world"]).TokenIds[0]);
 
             using var reranker = new CrossEncoderReranker(new CrossEncoderRerankerOptions { ModelPath = model.ModelPath, TokenizerPath = folder });
             var reranked = await reranker.RerankAsync("How do I reset my password?", [new("The cafeteria opens at 8 am.", 0.9), new("To reset your password, open Settings.", 0.5)]);

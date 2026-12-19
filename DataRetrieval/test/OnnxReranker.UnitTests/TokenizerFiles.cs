@@ -25,13 +25,11 @@ public sealed class TokenizerFiles : IAsyncLifetime
         [
             ("tokenizer.json", "9eb652ac4e40cc093272bbbe0f55d521cf67570060227109b5cdc20945a4489e"),
             ("tokenizer_config.json", "a1d6bc8734a6f635dc158508bef000f8e2e5a759c7d92f984b2c86e5ff53425b"),
-            ("sentencepiece.bpe.model", "cfc8146abe2a0488e9e2a0c56de7952f7c11ab059eca145a0a727afce0db2865"),
         ]);
         await HuggingFaceFiles.DownloadAsync("mixedbread-ai/mxbai-rerank-xsmall-v1", DebertaRevision, Deberta,
         [
             ("tokenizer.json", "305674b4d785287feecfb5f73f24aa75e9b57c87c579cfe24fbd207987d4b4c4"),
             ("tokenizer_config.json", "aafc9f36a056307bf0cbfcbd42fe00d9df89083d23db6114466c8bfaedb09ce5"),
-            ("spm.model", "c679fbf93643d19aab7ee10c0b99e460bdbc02fedf34b92b05af343b4af586fd"),
         ]);
     }
 

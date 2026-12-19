@@ -12,8 +12,8 @@ public class TextPairTokenizerTests(RerankerModel model)
 
     private static readonly string LongText = string.Join(" ", Enumerable.Repeat("The quick brown fox jumps over the lazy dog.", 60));
 
-    private TextPairTokenizer Create(int maxTokenLength, bool doubleSeparator = false)
-        => new(TokenizerFactory.LoadTokenizer(model.TokenizerPath), maxTokenLength, Cls, Sep, doubleSeparator);
+    private TextPairTokenizer Create(int maxTokenLength)
+        => TokenizerFactory.CreatePairTokenizer(model.TokenizerPath, maxTokenLength);
 
     [Fact]
     public void KeepsTheSeparatorsWhenThePassageIsTooLong()
@@ -56,8 +56,12 @@ public class TextPairTokenizerTests(RerankerModel model)
     [Fact]
     public void UsesOneSegmentForModelsWithADoubleSeparator()
     {
-        var batch = Create(32, doubleSeparator: true).TokenizePairs(["Who jumps?"], ["The fox."]);
+        // <s> A </s></s> B </s>, as RoBERTa: one more separator, and the token type id 0 for all.
+        var pairs = new TextPairTokenizer(TokenizerFactory.Load(model.TokenizerPath).Encoder, PairTemplate.Roberta(Cls, Sep), 32);
 
+        var batch = pairs.TokenizePairs(["Who jumps?"], ["The fox."]);
+
+        Assert.Equal(3, Tokens(batch).Count(id => id == Sep));
         Assert.All(batch.TokenTypeIds[0], typeId => Assert.Equal(0, typeId));
     }
 
