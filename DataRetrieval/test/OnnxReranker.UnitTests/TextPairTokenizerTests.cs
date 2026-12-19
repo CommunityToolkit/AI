@@ -57,12 +57,22 @@ public class TextPairTokenizerTests(RerankerModel model)
     public void UsesOneSegmentForModelsWithADoubleSeparator()
     {
         // <s> A </s></s> B </s>, as RoBERTa: one more separator, and the token type id 0 for all.
-        var pairs = new TextPairTokenizer(TokenizerFactory.Load(model.TokenizerPath).Encoder, PairTemplate.Roberta(Cls, Sep), 32);
+        var pairs = new TextPairTokenizer(TokenizerFactory.Load(model.TokenizerPath).Encoder, PairTemplate.Roberta(Cls, Sep), 32, padId: null);
 
         var batch = pairs.TokenizePairs(["Who jumps?"], ["The fox."]);
 
         Assert.Equal(3, Tokens(batch).Count(id => id == Sep));
         Assert.All(batch.TokenTypeIds[0], typeId => Assert.Equal(0, typeId));
+    }
+
+    [Fact]
+    public void PadsWithThePaddingTokenOfTheTokenizer()
+    {
+        // As transformers pads a batch: with [PAD], 50283 in the tokenizer_config.json of this model, not with 0.
+        var batch = Create(32).TokenizePairs(["Who jumps over the lazy dog?", "Who?"], ["The fox.", "The fox."]);
+
+        Assert.Equal(50283, batch.TokenIds[1][^1]);
+        Assert.Equal(0, batch.AttentionMasks[1][^1]);
     }
 
     // The ids of the first pair, without the padding.
