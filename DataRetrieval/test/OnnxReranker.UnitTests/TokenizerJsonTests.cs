@@ -79,6 +79,15 @@ public class TokenizerJsonTests
     }
 
     [Theory]
+    // Hugging Face tokenizers writes the content as it is: "$$" and "$0" are not the substitutions of .NET.
+    [InlineData("$$")]
+    [InlineData("$0")]
+    public void ReplacesTheRunsOfSpacesWithTheContentAsItIs(string content)
+    {
+        Assert.Equal($"x{content}y", new ReplaceNormalizer(null, runsOfSpaces: true, content).Normalize("x  y"));
+    }
+
+    [Theory]
     [InlineData("""{ "type": "ByteLevel" }""", BertWords)]
     [InlineData("null", """{ "type": "Digits", "individual_digits": true }""")]
     public void RefusesAPartThatItDoesNotReproduce(string normalizer, string preTokenizer)

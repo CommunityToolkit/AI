@@ -158,7 +158,7 @@ internal sealed class ReplaceNormalizer : TextNormalizer
     }
 
     public override string Normalize(string text)
-        => _regex != null ? _regex.Replace(text, _content) : text.Replace(_pattern!, _content);
+        => _regex != null ? _regex.Replace(text, _ => _content) : text.Replace(_pattern!, _content);
 }
 
 /// <summary>
