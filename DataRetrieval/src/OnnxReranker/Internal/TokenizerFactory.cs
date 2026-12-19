@@ -9,15 +9,17 @@ using Microsoft.ML.Tokenizers;
 namespace CommunityToolkit.DataRetrieval.OnnxReranker.Internal;
 
 /// <summary>
-/// Loads a Hugging Face tokenizer from a folder or a file, with the special tokens, the added tokens and the other
-/// settings that go with it. Supports BERT/WordPiece, SentencePiece, and byte-level BPE tokenizers.
+/// Reads the tokenizer of a cross-encoder from a folder or a file, and prepares the pairs of texts as the model
+/// expects them.
 /// </summary>
 /// <remarks>
-/// A folder is read as transformers 5 reads it. With a tokenizer_config.json, its class decides: a BERT class takes
-/// the vocabulary of tokenizer.json, or of vocab.txt without it, and its own settings; the other classes take
-/// tokenizer.json as it is, or their vocabulary files without it. Without a tokenizer_config.json, tokenizer.json
-/// decides, then vocab.txt, then a SentencePiece model. A file named alone is read alone, as Hugging Face tokenizers
-/// reads a tokenizer.json. Every setting comes from the files the tokenizer is read from.
+/// tokenizer.json is read as Hugging Face tokenizers reads it, in a folder or named alone, whatever is next to it.
+/// Every part of it that this reader does not reproduce exactly, such as a normalizer or a pre-tokenizer of another
+/// kind, is refused with a <see cref="NotSupportedException"/>, so that no pair gets other ids than in Hugging Face
+/// tokenizers. Without tokenizer.json, a folder is read from vocab.txt as BERT, or from the vocab.json and merges.txt
+/// of a byte-level BPE, with the settings and the special tokens of its tokenizer_config.json. A vocab.txt named
+/// alone is read alone. A SentencePiece model needs tokenizer.json: transformers converts it with the settings of
+/// its tokenizer class, so the model alone does not tell the ids.
 /// </remarks>
 internal static class TokenizerFactory
 {
@@ -25,675 +27,485 @@ internal static class TokenizerFactory
     private const string ConfigName = "tokenizer_config.json";
     private const string VocabTxtName = "vocab.txt";
 
-    // How a tokenizer is read: tokenizer.json as it is; a BERT class of tokenizer_config.json, with the vocabulary of
-    // tokenizer.json or of vocab.txt; vocab.txt alone; a SentencePiece model; the vocab.json and merges.txt of a
-    // byte-level BPE.
-    private enum SourceKind
-    {
-        TokenizerJson,
-        Bert,
-        VocabTxt,
-        SentencePieceModel,
-        BpeFiles,
-    }
-
-    // The file a tokenizer is read from, and the tokenizer_config.json and the class that go with it, if any.
-    private sealed record Source(SourceKind Kind, string File, string? ConfigPath, string TokenizerClass);
-
-    /// <summary>
-    /// Loads a tokenizer from the given path: a folder, or a tokenizer.json, tokenizer_config.json, vocab.txt or
-    /// SentencePiece model.
-    /// </summary>
-    public static Tokenizer LoadTokenizer(string path)
-    {
-        var source = Resolve(path);
-        return source.Kind switch
-        {
-            SourceKind.TokenizerJson => LoadFromHuggingFaceTokenizerJson(source.File),
-            SourceKind.Bert => LoadBert(source),
-            SourceKind.BpeFiles => LoadBpeFromDirectory(Path.GetDirectoryName(source.File) ?? string.Empty),
-            _ => LoadFromVocabFile(source.File),
-        };
-    }
-
-    /// <summary>
-    /// Returns the BOS (CLS) and SEP token IDs of the tokenizer that <see cref="LoadTokenizer"/> loads from the same path,
-    /// and whether the model puts two separators between the texts (RoBERTa family).
-    /// </summary>
-    public static (int? BosTokenId, int? SepTokenId, bool DoubleSeparator) DiscoverSpecialTokens(string tokenizerPath)
-    {
-        var source = Resolve(tokenizerPath);
-        switch (source.Kind)
-        {
-            case SourceKind.VocabTxt:
-                return (VocabTxtId(source.File, "[CLS]"), VocabTxtId(source.File, "[SEP]"), false);
-
-            case SourceKind.TokenizerJson:
-                // The pair template of tokenizer.json, as Hugging Face tokenizers encodes a pair; the configuration
-                // without it.
-                var pair = PairOf(source.File);
-                if (pair.BosTokenId != null && pair.SepTokenId != null)
-                    return pair;
-
-                return source.ConfigPath != null ? PairOfClass(source) : (null, null, false);
-
-            default:
-                return source.ConfigPath != null ? PairOfClass(source) : (null, null, false);
-        }
-    }
-
-    // The separators of a class of tokenizer_config.json: the tokens the configuration names, or those of the class,
-    // with their ids in the configuration, then in the files the tokenizer is read from, then in the vocabularies
-    // the class was trained with.
-    private static (int? BosTokenId, int? SepTokenId, bool DoubleSeparator) PairOfClass(Source source)
-    {
-        using var doc = JsonDocument.Parse(File.ReadAllText(source.ConfigPath!));
-        var config = doc.RootElement;
-
-        (string? defaultCls, string? defaultSep, int? defaultBos, int? defaultSepId) = source.TokenizerClass switch
-        {
-            "BertTokenizer" or "DistilBertTokenizer" => ("[CLS]", "[SEP]", (int?)101, (int?)102),
-            "RobertaTokenizer" or "GPT2Tokenizer" or "XLMRobertaTokenizer" or "CamembertTokenizer" => ("<s>", "</s>", (int?)0, (int?)2),
-            "DebertaTokenizer" or "DebertaV2Tokenizer" => ("[CLS]", "[SEP]", (int?)1, (int?)2),
-            _ => ((string?)null, (string?)null, (int?)null, (int?)null)
-        };
-        var clsText = TokenText(config, "cls_token") ?? defaultCls;
-        var sepText = TokenText(config, "sep_token") ?? defaultSep;
-
-        int? bosId = DecoderId(config, clsText) ?? SourceTokenId(source, clsText) ?? defaultBos;
-        int? sepId = DecoderId(config, sepText) ?? SourceTokenId(source, sepText) ?? defaultSepId;
-        bool doubleSep = source.TokenizerClass is "RobertaTokenizer" or "GPT2Tokenizer" or "XLMRobertaTokenizer" or "CamembertTokenizer";
-
-        return (bosId, sepId, doubleSep);
-    }
-
-    // The id of a token in the file a tokenizer is read from: the added tokens and the vocabulary of tokenizer.json,
-    // a line of vocab.txt, or an entry of vocab.json.
-    private static int? SourceTokenId(Source source, string? token)
-    {
-        if (token == null)
-            return null;
-
-        if (source.Kind is SourceKind.TokenizerJson || IsTokenizerJson(source.File))
-        {
-            using var tokenizerJson = JsonDocument.Parse(File.ReadAllText(source.File));
-            return FindAddedTokenId(tokenizerJson.RootElement, token) ?? VocabularyId(tokenizerJson.RootElement, token);
-        }
-
-        if (source.Kind is SourceKind.Bert or SourceKind.VocabTxt)
-            return VocabTxtId(source.File, token);
-
-        if (source.Kind is SourceKind.BpeFiles)
-        {
-            using var vocab = JsonDocument.Parse(File.ReadAllText(source.File));
-            return vocab.RootElement.TryGetProperty(token, out var id) && id.ValueKind == JsonValueKind.Number ? id.GetInt32() : null;
-        }
-
-        return null;
-    }
-
-    // The id of a token in the added_tokens_decoder of tokenizer_config.json.
-    private static int? DecoderId(JsonElement config, string? token)
-    {
-        if (token == null || !config.TryGetProperty("added_tokens_decoder", out var decoder) || decoder.ValueKind != JsonValueKind.Object)
-            return null;
-
-        foreach (var entry in decoder.EnumerateObject())
-        {
-            if (int.TryParse(entry.Name, out int id) && entry.Value.TryGetProperty("content", out var content) && content.GetString() == token)
-                return id;
-        }
-
-        return null;
-    }
-
-    // The id of a token of a vocab.txt: its line, counted from 0.
-    private static int? VocabTxtId(string vocabTxtPath, string token)
-    {
-        int id = 0;
-        foreach (var line in File.ReadLines(vocabTxtPath))
-        {
-            if (line.TrimEnd('\r') == token)
-                return id;
-            id++;
-        }
-
-        return null;
-    }
-
-    // The separators of the post_processor of a tokenizer.json, which is where Hugging Face tokenizers declare how
-    // a pair of texts is encoded.
-    private static (int? BosTokenId, int? SepTokenId, bool DoubleSeparator) PairOf(string tokenizerJsonPath)
-    {
-        using var doc = JsonDocument.Parse(File.ReadAllText(tokenizerJsonPath));
-        return doc.RootElement.TryGetProperty("post_processor", out var processor) ? FromPostProcessor(processor) : (null, null, false);
-    }
-
-    private static (int? BosTokenId, int? SepTokenId, bool DoubleSeparator) FromPostProcessor(JsonElement processor)
-    {
-        if (processor.ValueKind != JsonValueKind.Object)
-            return (null, null, false);
-
-        var type = processor.TryGetProperty("type", out var t) ? t.GetString() : null;
-        switch (type)
-        {
-            case "Sequence" when processor.TryGetProperty("processors", out var items):
-                foreach (var item in items.EnumerateArray())
-                {
-                    var found = FromPostProcessor(item);
-                    if (found.BosTokenId != null && found.SepTokenId != null)
-                        return found;
-                }
-
-                return (null, null, false);
-
-            // "cls": ["<s>", 0], "sep": ["</s>", 2]; RoBERTa puts two separators between the texts.
-            case "BertProcessing" or "RobertaProcessing":
-                return (processor.GetProperty("cls")[1].GetInt32(), processor.GetProperty("sep")[1].GetInt32(), type == "RobertaProcessing");
-
-            // The pair template: [CLS] $A [SEP] $B [SEP], or <s> $A </s> </s> $B </s>.
-            case "TemplateProcessing" when processor.TryGetProperty("pair", out var pair) && processor.TryGetProperty("special_tokens", out var specials):
-                int? Id(JsonElement item) =>
-                    item.TryGetProperty("SpecialToken", out var special)
-                    && specials.TryGetProperty(special.GetProperty("id").GetString()!, out var token)
-                        ? token.GetProperty("ids")[0].GetInt32()
-                        : null;
-                bool IsSequence(JsonElement item, string id) =>
-                    item.TryGetProperty("Sequence", out var sequence) && sequence.GetProperty("id").GetString() == id;
-
-                var items2 = pair.EnumerateArray().ToList();
-                int a = items2.FindIndex(i => IsSequence(i, "A"));
-                int b = items2.FindIndex(i => IsSequence(i, "B"));
-                if (a <= 0 || b <= a + 1)
-                    return (null, null, false);
-
-                return (Id(items2[a - 1]), Id(items2[a + 1]), b - a - 1 >= 2);
-
-            default:
-                return (null, null, false);
-        }
-    }
-
-    /// <summary>
-    /// Returns the Unicode normalization that the "normalizer" of a tokenizer.json applies, when the
-    /// tokenizer created from it does not apply it by itself (byte-level BPE).
-    /// </summary>
-    public static NormalizationForm? DiscoverNormalization(string tokenizerPath)
-    {
-        var source = Resolve(tokenizerPath);
-        if (source.Kind != SourceKind.TokenizerJson)
-            return null;
-
-        using var doc = JsonDocument.Parse(File.ReadAllText(source.File));
-        if (!IsByteLevelBpe(doc.RootElement) || !doc.RootElement.TryGetProperty("normalizer", out var normalizer))
-            return null;
-
-        return FindNormalization(normalizer);
-    }
-
-    private static NormalizationForm? FindNormalization(JsonElement normalizer)
-    {
-        if (normalizer.ValueKind != JsonValueKind.Object)
-            return null;
-
-        var type = normalizer.TryGetProperty("type", out var t) ? t.GetString() : null;
-        if (type == "Sequence" && normalizer.TryGetProperty("normalizers", out var items))
-        {
-            foreach (var item in items.EnumerateArray())
-            {
-                if (FindNormalization(item) is { } form)
-                    return form;
-            }
-
-            return null;
-        }
-
-        return type switch
-        {
-            "NFC" => NormalizationForm.FormC,
-            "NFD" => NormalizationForm.FormD,
-            "NFKC" => NormalizationForm.FormKC,
-            "NFKD" => NormalizationForm.FormKD,
-            _ => null
-        };
-    }
-
-    /// <summary>
-    /// The tokens matched in a text before the model: the added tokens of tokenizer.json, special or not (ModernBERT
-    /// has runs of spaces among them); for a BERT class, also those of tokenizer_config.json and the special tokens
-    /// of BERT; for a vocab.txt alone, the special tokens of BERT; otherwise those of tokenizer_config.json.
-    /// </summary>
-    public static IReadOnlyList<AddedToken> DiscoverAddedTokens(string tokenizerPath)
-    {
-        var source = Resolve(tokenizerPath);
-        switch (source.Kind)
-        {
-            case SourceKind.TokenizerJson:
-                return TokenizerJsonAddedTokens(source.File);
-
-            case SourceKind.VocabTxt:
-                return BertSpecialTokens(token => VocabTxtId(source.File, token));
-
-            case SourceKind.Bert:
-                // As the BERT tokenizer of transformers, which matches the special tokens of the class in any case.
-                var listed = IsTokenizerJson(source.File) ? TokenizerJsonAddedTokens(source.File) : ConfigAddedTokens(source.ConfigPath!);
-                return listed.Count > 0 ? listed : BertSpecialTokens(token => SourceTokenId(source, token));
-
-            default:
-                return source.ConfigPath != null ? ConfigAddedTokens(source.ConfigPath) : [];
-        }
-    }
-
-    private static IReadOnlyList<AddedToken> TokenizerJsonAddedTokens(string tokenizerJsonPath)
-    {
-        using var doc = JsonDocument.Parse(File.ReadAllText(tokenizerJsonPath));
-        return doc.RootElement.TryGetProperty("added_tokens", out var added) && added.ValueKind == JsonValueKind.Array
-            ? [.. added.EnumerateArray()
-                .Where(token => token.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.Number)
-                .Select(token => ReadAddedToken(token, token.GetProperty("id").GetInt32()))
-                .OfType<AddedToken>()]
-            : [];
-    }
-
-    private static IReadOnlyList<AddedToken> ConfigAddedTokens(string configPath)
-    {
-        using var doc = JsonDocument.Parse(File.ReadAllText(configPath));
-        return doc.RootElement.TryGetProperty("added_tokens_decoder", out var decoder) && decoder.ValueKind == JsonValueKind.Object
-            ? [.. decoder.EnumerateObject()
-                .Where(entry => int.TryParse(entry.Name, out _))
-                .Select(entry => ReadAddedToken(entry.Value, int.Parse(entry.Name)))
-                .OfType<AddedToken>()]
-            : [];
-    }
-
-    // The special tokens of BERT found in a vocabulary, as transformers has them.
-    private static IReadOnlyList<AddedToken> BertSpecialTokens(Func<string, int?> idOf)
-        => [.. new[] { "[PAD]", "[UNK]", "[CLS]", "[SEP]", "[MASK]" }
-            .Select(token => (Token: token, Id: idOf(token)))
-            .Where(found => found.Id != null)
-            .Select(found => new AddedToken(found.Token, found.Id!.Value))];
-
-    /// <summary>
-    /// The id of the token that the Metaspace pre-tokenizer of tokenizer.json gives a text that ends with white
-    /// space, "▁" for XLM-RoBERTa: Hugging Face tokenizers keeps it, the SentencePiece tokenizer of
-    /// Microsoft.ML.Tokenizers 3.0.0 does not (https://github.com/dotnet/machinelearning/pull/8053). Null without
-    /// Metaspace, when white space is split off before it, or when the normalizer strips the end of the text, as the
-    /// one of DeBERTa-v3.
-    /// </summary>
-    public static int? DiscoverTrailingSpaceToken(string tokenizerPath)
-    {
-        var source = Resolve(tokenizerPath);
-        if (source.Kind != SourceKind.TokenizerJson)
-            return null;
-
-        using var doc = JsonDocument.Parse(File.ReadAllText(source.File));
-        var root = doc.RootElement;
-        if (!root.TryGetProperty("pre_tokenizer", out var preTokenizer) || FindMetaspace(preTokenizer) is not { } metaspace)
-            return null;
-
-        if (root.TryGetProperty("normalizer", out var normalizer) && StripsTheEnd(normalizer))
-            return null;
-
-        var replacement = metaspace.TryGetProperty("replacement", out var r) && r.GetString() is { Length: > 0 } text ? text : "▁";
-        return VocabularyId(root, replacement);
-    }
-
-    // Metaspace alone, or in a Sequence without a white space split before it.
-    private static JsonElement? FindMetaspace(JsonElement preTokenizer)
-    {
-        var type = preTokenizer.ValueKind == JsonValueKind.Object && preTokenizer.TryGetProperty("type", out var t) ? t.GetString() : null;
-        if (type == "Metaspace")
-            return preTokenizer;
-
-        if (type == "Sequence" && preTokenizer.TryGetProperty("pretokenizers", out var items))
-        {
-            foreach (var item in items.EnumerateArray())
-            {
-                var itemType = item.TryGetProperty("type", out var it) ? it.GetString() : null;
-                if (itemType is "WhitespaceSplit" or "Whitespace")
-                    return null;
-                if (itemType == "Metaspace")
-                    return item;
-            }
-        }
-
-        return null;
-    }
-
-    // A Strip normalizer that removes the white space at the end, alone or in a Sequence.
-    private static bool StripsTheEnd(JsonElement normalizer)
-    {
-        var type = normalizer.ValueKind == JsonValueKind.Object && normalizer.TryGetProperty("type", out var t) ? t.GetString() : null;
-        if (type == "Strip")
-            return OptionalBoolean(normalizer, "strip_right") ?? true;
-
-        return type == "Sequence" && normalizer.TryGetProperty("normalizers", out var items)
-            && items.EnumerateArray().Any(StripsTheEnd);
-    }
-
-    // The id of a token of the vocabulary of the model: its place in a Unigram vocabulary, or its value in a map.
-    private static int? VocabularyId(JsonElement tokenizerJson, string token)
-    {
-        if (!tokenizerJson.TryGetProperty("model", out var model) || !model.TryGetProperty("vocab", out var vocab))
-            return null;
-
-        if (vocab.ValueKind == JsonValueKind.Object)
-            return vocab.TryGetProperty(token, out var id) ? id.GetInt32() : null;
-
-        if (vocab.ValueKind == JsonValueKind.Array)
-        {
-            int index = 0;
-            foreach (var entry in vocab.EnumerateArray())
-            {
-                if (entry.ValueKind == JsonValueKind.Array && entry[0].GetString() == token)
-                    return index;
-                index++;
-            }
-        }
-
-        return null;
-    }
-
-    private static AddedToken? ReadAddedToken(JsonElement token, int id)
-        => token.ValueKind == JsonValueKind.Object && token.TryGetProperty("content", out var content) && content.GetString() is { Length: > 0 } text
-            ? new AddedToken(text, id, OptionalBoolean(token, "lstrip") ?? false, OptionalBoolean(token, "rstrip") ?? false, OptionalBoolean(token, "single_word") ?? false)
-            : null;
-
-    private static int? FindAddedTokenId(JsonElement tokenizerJson, string? content)
-    {
-        if (content == null || !tokenizerJson.TryGetProperty("added_tokens", out var addedTokens))
-            return null;
-
-        foreach (var token in addedTokens.EnumerateArray())
-        {
-            if (token.TryGetProperty("content", out var c) && c.GetString() == content
-                && token.TryGetProperty("id", out var id))
-                return id.GetInt32();
-        }
-
-        return null;
-    }
-
-    // The file a tokenizer is read from, for a folder or a file.
-    private static Source Resolve(string path)
-    {
-        if (Directory.Exists(path))
-        {
-            var configPath = Path.Combine(path, ConfigName);
-            return File.Exists(configPath) ? ResolveConfig(configPath) : ResolveFolderWithoutConfig(path);
-        }
-
-        var fileName = Path.GetFileName(path);
-        if (fileName.Equals(ConfigName, StringComparison.OrdinalIgnoreCase))
-            return ResolveConfig(path);
-
-        // A tokenizer.json named alone is read alone; the configuration next to it only names its separators when
-        // it has no pair template.
-        if (fileName.Equals(TokenizerJsonName, StringComparison.OrdinalIgnoreCase))
-        {
-            var configPath = Path.Combine(Path.GetDirectoryName(path) ?? string.Empty, ConfigName);
-            return File.Exists(configPath)
-                ? new Source(SourceKind.TokenizerJson, path, configPath, ReadTokenizerClass(configPath))
-                : new Source(SourceKind.TokenizerJson, path, null, string.Empty);
-        }
-
-        return Path.GetExtension(path).Equals(".txt", StringComparison.OrdinalIgnoreCase)
-            ? new Source(SourceKind.VocabTxt, path, null, string.Empty)
-            : new Source(SourceKind.SentencePieceModel, path, null, string.Empty);
-    }
-
-    // A folder with a tokenizer_config.json, as transformers 5 reads it: the class decides.
-    private static Source ResolveConfig(string configPath)
-    {
-        var directory = Path.GetDirectoryName(configPath)
-            ?? throw new ArgumentException($"Cannot determine directory for config: {configPath}");
-        var tokenizerClass = ReadTokenizerClass(configPath);
-        var tokenizerJson = Path.Combine(directory, TokenizerJsonName);
-        var readableType = File.Exists(tokenizerJson) ? ReadableModelType(tokenizerJson) : null;
-
-        switch (tokenizerClass)
-        {
-            // The vocabulary of tokenizer.json, or of vocab.txt without it, with the settings of the configuration.
-            case "BertTokenizer" or "DistilBertTokenizer":
-                if (readableType == "WordPiece")
-                    return new Source(SourceKind.Bert, tokenizerJson, configPath, tokenizerClass);
-
-                var vocabTxt = Path.Combine(directory, VocabTxtName);
-                return File.Exists(vocabTxt)
-                    ? new Source(SourceKind.Bert, vocabTxt, configPath, tokenizerClass)
-                    : throw new FileNotFoundException($"BERT tokenizer requires vocab.txt, or a tokenizer.json with a WordPiece model, in '{directory}'.");
-
-            // tokenizer.json has the ids of the vocabulary of the model. The SentencePiece model of XLM-RoBERTa and
-            // CamemBERT numbers its pieces differently (fairseq shifted them), so they need tokenizer.json.
-            case "XLMRobertaTokenizer" or "CamembertTokenizer" or "LlamaTokenizer" or "T5Tokenizer" or "AlbertTokenizer"
-                or "DebertaTokenizer" or "DebertaV2Tokenizer":
-                if (readableType == "Unigram")
-                    return new Source(SourceKind.TokenizerJson, tokenizerJson, configPath, tokenizerClass);
-
-                if (tokenizerClass is "XLMRobertaTokenizer" or "CamembertTokenizer")
-                    throw ShiftedIds(directory);
-
-                var candidates = new[] { "sentencepiece.bpe.model", "tokenizer.model", "spiece.model", "spm.model" };
-                var model = candidates.Select(candidate => Path.Combine(directory, candidate)).FirstOrDefault(File.Exists);
-                return model != null
-                    ? new Source(SourceKind.SentencePieceModel, model, configPath, tokenizerClass)
-                    : throw new FileNotFoundException($"SentencePiece tokenizer requires one of [{string.Join(", ", candidates)}] in '{directory}'.");
-
-            case "GPT2Tokenizer" or "RobertaTokenizer":
-                return readableType == "BPE"
-                    ? new Source(SourceKind.TokenizerJson, tokenizerJson, configPath, tokenizerClass)
-                    : new Source(SourceKind.BpeFiles, Path.Combine(directory, "vocab.json"), configPath, tokenizerClass);
-
-            // A generic class, such as TokenizersBackend or PreTrainedTokenizerFast, reads tokenizer.json as it is.
-            default:
-                if (File.Exists(tokenizerJson))
-                    return new Source(SourceKind.TokenizerJson, tokenizerJson, configPath, tokenizerClass);
-
-                throw string.IsNullOrEmpty(tokenizerClass)
-                    ? new InvalidOperationException($"No tokenizer_class found in {configPath}. Cannot auto-detect tokenizer type.")
-                    : new NotSupportedException(
-                        $"Unsupported tokenizer_class '{tokenizerClass}' in {configPath}. " +
-                        $"Supported: BertTokenizer, DebertaV2Tokenizer, XLMRobertaTokenizer, LlamaTokenizer, GPT2Tokenizer, RobertaTokenizer, " +
-                        $"and any class with a tokenizer.json.");
-        }
-    }
-
-    // A folder without a tokenizer_config.json: tokenizer.json, then vocab.txt, then a SentencePiece model.
-    private static Source ResolveFolderWithoutConfig(string directory)
-    {
-        var tokenizerJson = Path.Combine(directory, TokenizerJsonName);
-        if (File.Exists(tokenizerJson) && ReadableModelType(tokenizerJson) != null)
-            return new Source(SourceKind.TokenizerJson, tokenizerJson, null, string.Empty);
-
-        var vocabTxt = Path.Combine(directory, VocabTxtName);
-        if (File.Exists(vocabTxt))
-            return new Source(SourceKind.VocabTxt, vocabTxt, null, string.Empty);
-
-        foreach (var candidate in new[] { "tokenizer.model", "sentencepiece.bpe.model", "spm.model" })
-        {
-            var model = Path.Combine(directory, candidate);
-            if (File.Exists(model))
-                return new Source(SourceKind.SentencePieceModel, model, null, string.Empty);
-        }
-
-        if (File.Exists(tokenizerJson))
-            return new Source(SourceKind.TokenizerJson, tokenizerJson, null, string.Empty);
-
-        throw new FileNotFoundException(
-            $"No tokenizer_config.json or known vocab file found in '{directory}'. " +
-            $"Expected one of: tokenizer_config.json, tokenizer.json, vocab.txt, tokenizer.model, sentencepiece.bpe.model, spm.model.");
-    }
-
-    // The tokenizer_class of a tokenizer_config.json, without the "Fast" of the fast tokenizers of transformers 4.
-    private static string ReadTokenizerClass(string configPath)
-    {
-        using var doc = JsonDocument.Parse(File.ReadAllText(configPath));
-        var tokenizerClass = doc.RootElement.TryGetProperty("tokenizer_class", out var tc) ? tc.GetString() ?? "" : "";
-        return tokenizerClass.EndsWith("Fast", StringComparison.Ordinal) ? tokenizerClass[..^4] : tokenizerClass;
-    }
-
-    private static bool IsTokenizerJson(string path)
-        => Path.GetFileName(path).Equals(TokenizerJsonName, StringComparison.OrdinalIgnoreCase);
-
-    // As the BertTokenizer of transformers 5: the vocabulary of tokenizer.json, or of vocab.txt without it, lower-cased
-    // unless do_lower_case is false, and the accents stripped when lower-casing unless strip_accents says otherwise.
-    private static Tokenizer LoadBert(Source source)
-    {
-        using var doc = JsonDocument.Parse(File.ReadAllText(source.ConfigPath!));
-        var config = doc.RootElement;
-        bool lowerCase = OptionalBoolean(config, "do_lower_case") ?? true;
-        bool stripAccents = OptionalBoolean(config, "strip_accents") ?? lowerCase;
-        bool chineseCharacters = OptionalBoolean(config, "tokenize_chinese_chars") ?? true;
-        var normalizer = new BertTextNormalizer(cleanText: true, chineseCharacters, stripAccents, lowerCase);
-        var unknownToken = TokenText(config, "unk_token") ?? "[UNK]";
-
-        if (!IsTokenizerJson(source.File))
-        {
-            using var vocabTxt = File.OpenRead(source.File);
-            return CreateWordPiece(vocabTxt, normalizer, unknownToken);
-        }
-
-        using var tokenizerJson = JsonDocument.Parse(File.ReadAllText(source.File));
-        using var vocab = WordPieceVocabulary(tokenizerJson.RootElement.GetProperty("model"));
-        return CreateWordPiece(vocab, normalizer, unknownToken);
-    }
-
-    // A BERT tokenizer with the BertNormalizer and the BertPreTokenizer of Hugging Face tokenizers. BertTokenizer of
-    // Microsoft.ML.Tokenizers 3.0.0 is not used: it drops symbols such as "=", "+" and emoji, and it joins the words
-    // around a tab or a new line. https://github.com/dotnet/machinelearning/pull/7820 fixes it after 3.0.0.
-    private static Tokenizer CreateWordPiece(Stream vocab, BertTextNormalizer normalizer, string unknownToken, string prefix = "##", int maxInputCharsPerWord = 100)
-        => WordPieceTokenizer.Create(vocab, new WordPieceOptions
-        {
-            Normalizer = normalizer,
-            PreTokenizer = new BertWordSplitter(),
-            UnknownToken = unknownToken,
-            ContinuingSubwordPrefix = prefix,
-            MaxInputCharsPerWord = maxInputCharsPerWord,
-        });
-
-    // The vocabulary of the WordPiece model of a tokenizer.json, as the lines of a vocab.txt.
-    private static MemoryStream WordPieceVocabulary(JsonElement model)
-    {
-        var vocab = new StringBuilder();
-        foreach (var entry in model.GetProperty("vocab").EnumerateObject().OrderBy(e => e.Value.GetInt32()))
-            vocab.Append(entry.Name).Append('\n');
-
-        return new MemoryStream(Encoding.UTF8.GetBytes(vocab.ToString()));
-    }
-
-    // A token of tokenizer_config.json, written as a string or as an added token with its content.
-    private static string? TokenText(JsonElement config, string name)
-        => !config.TryGetProperty(name, out var token) ? null
-            : token.ValueKind == JsonValueKind.String ? token.GetString()
-            : token.ValueKind == JsonValueKind.Object && token.TryGetProperty("content", out var content) ? content.GetString()
-            : null;
-
-    // A JSON true or false; null when the property is missing or null.
-    private static bool? OptionalBoolean(JsonElement element, string name)
-        => element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value)
-            && value.ValueKind is JsonValueKind.True or JsonValueKind.False
-                ? value.ValueKind == JsonValueKind.True
-                : null;
-
-    // The type of the model of a tokenizer.json that this factory reads: Unigram, WordPiece or BPE (byte-level only).
-    private static string? ReadableModelType(string tokenizerJson)
-    {
-        using var doc = JsonDocument.Parse(File.ReadAllText(tokenizerJson));
-        var root = doc.RootElement;
-        var type = root.TryGetProperty("model", out var model) && model.TryGetProperty("type", out var t) ? t.GetString() : null;
-        return type is "Unigram" or "WordPiece" || (type == "BPE" && IsByteLevelBpe(root)) ? type : null;
-    }
-
-    private static NotSupportedException ShiftedIds(string directory)
-        => new($"The SentencePiece model in '{directory}' numbers its pieces differently from the vocabulary of the model " +
-            "(XLM-RoBERTa and CamemBERT, from fairseq). Add the tokenizer.json of the model.");
-
-    private static Tokenizer LoadBpeFromDirectory(string directory)
-    {
-        var vocabJson = Path.Combine(directory, "vocab.json");
-        var mergesPath = Path.Combine(directory, "merges.txt");
-
-        if (!File.Exists(vocabJson))
-            throw new FileNotFoundException($"BPE tokenizer requires vocab.json in '{directory}'.");
-        if (!File.Exists(mergesPath))
-            throw new FileNotFoundException($"BPE tokenizer requires merges.txt in '{directory}'.");
-
-        using var vocab = JsonDocument.Parse(File.ReadAllText(vocabJson));
-        var merges = File.ReadAllLines(mergesPath).Where(line => line.Length > 0 && !line.StartsWith("#version", StringComparison.Ordinal));
-        return CreateByteLevelBpe(vocab.RootElement, merges, addPrefixSpace: false);
-    }
-
-    private static Tokenizer LoadFromHuggingFaceTokenizerJson(string path)
-    {
-        using var doc = JsonDocument.Parse(File.ReadAllText(path));
-        var root = doc.RootElement;
-        var model = root.GetProperty("model");
-        var type = model.TryGetProperty("type", out var t) ? t.GetString() : null;
-
-        return type switch
-        {
-            "BPE" when IsByteLevelBpe(root) => LoadByteLevelBpe(root, model),
-            "Unigram" => LoadUnigram(path),
-            "WordPiece" => LoadWordPiece(root, model),
-            _ => throw new NotSupportedException(
-                $"The tokenizer.json in '{path}' has a '{type}' model, which is not supported for cross-encoder reranking. " +
-                "Supported: byte-level BPE, Unigram and WordPiece.")
-        };
-    }
-
-    private static bool IsByteLevelBpe(JsonElement tokenizerJson)
-        => tokenizerJson.TryGetProperty("model", out var model)
-            && model.TryGetProperty("type", out var type) && type.GetString() == "BPE"
-            && tokenizerJson.TryGetProperty("pre_tokenizer", out var preTokenizer)
-            && FindByteLevel(preTokenizer) is not null;
-
-    private static JsonElement? FindByteLevel(JsonElement preTokenizer)
-    {
-        if (preTokenizer.ValueKind != JsonValueKind.Object)
-            return null;
-
-        var type = preTokenizer.TryGetProperty("type", out var t) ? t.GetString() : null;
-        if (type == "ByteLevel")
-            return preTokenizer;
-
-        if (type == "Sequence" && preTokenizer.TryGetProperty("pretokenizers", out var items))
-        {
-            foreach (var item in items.EnumerateArray())
-            {
-                if (FindByteLevel(item) is { } byteLevel)
-                    return byteLevel;
-            }
-        }
-
-        return null;
-    }
-
-    // Byte-level BPE (GPT-2, RoBERTa, ModernBERT): the vocabulary and the merges of tokenizer.json.
-    private static Tokenizer LoadByteLevelBpe(JsonElement root, JsonElement model)
-    {
-        var byteLevel = FindByteLevel(root.GetProperty("pre_tokenizer"))!.Value;
-        var addPrefixSpace = byteLevel.TryGetProperty("add_prefix_space", out var aps) && aps.GetBoolean();
-
-        // Older files write a merge as "a b", newer ones as ["a", "b"].
-        var merges = model.GetProperty("merges").EnumerateArray()
-            .Select(merge => merge.ValueKind == JsonValueKind.Array ? $"{merge[0].GetString()} {merge[1].GetString()}" : merge.GetString()!);
-        return CreateByteLevelBpe(model.GetProperty("vocab"), merges, addPrefixSpace);
-    }
+    // The SentencePiece models of transformers, in the order of the names it tries.
+    private static readonly string[] SentencePieceNames = ["tokenizer.model", "spiece.model", "spm.model", "sentencepiece.bpe.model"];
 
     // The words of the ByteLevel pre-tokenizer of Hugging Face, the regular expression of GPT-2.
     private static readonly Regex ByteLevelWords = new(
         @"'s|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+", RegexOptions.Compiled);
 
+    /// <summary>Reads the tokenizer at the given path and returns the tokenizer of pairs of texts.</summary>
+    public static TextPairTokenizer CreatePairTokenizer(string path, int maxTokenLength)
+    {
+        var (encoder, template) = Load(path);
+        return new TextPairTokenizer(encoder, template, maxTokenLength);
+    }
+
+    internal static (TextEncoder Encoder, PairTemplate Template) Load(string path)
+    {
+        if (Directory.Exists(path))
+            return LoadFolder(path);
+
+        string fileName = Path.GetFileName(path);
+        if (fileName.Equals(TokenizerJsonName, StringComparison.OrdinalIgnoreCase))
+            return FromTokenizerJson(path);
+
+        if (fileName.Equals(ConfigName, StringComparison.OrdinalIgnoreCase))
+            return LoadFolder(Path.GetDirectoryName(Path.GetFullPath(path))!);
+
+        if (!File.Exists(path))
+            throw new FileNotFoundException($"No tokenizer at '{path}'.", path);
+
+        return Path.GetExtension(path).ToLowerInvariant() switch
+        {
+            ".txt" => FromVocabTxt(path, config: null),
+            ".model" => throw SentencePieceWithoutTokenizerJson(path),
+            _ => throw new NotSupportedException(
+                $"'{path}' is not a tokenizer file. Use a folder, tokenizer.json or vocab.txt."),
+        };
+    }
+
+    // A folder: tokenizer.json if it is there, otherwise the files that the class of tokenizer_config.json reads.
+    private static (TextEncoder, PairTemplate) LoadFolder(string folder)
+    {
+        string tokenizerJson = Path.Combine(folder, TokenizerJsonName);
+        if (File.Exists(tokenizerJson))
+            return FromTokenizerJson(tokenizerJson);
+
+        var config = Config.Read(Path.Combine(folder, ConfigName));
+        string vocabTxt = Path.Combine(folder, VocabTxtName);
+        string? sentencePiece = SentencePieceNames.Select(name => Path.Combine(folder, name)).FirstOrDefault(File.Exists);
+        string vocabJson = Path.Combine(folder, "vocab.json");
+
+        switch (config?.TokenizerClass)
+        {
+            case "BertTokenizer" or "DistilBertTokenizer" or "ElectraTokenizer":
+                return File.Exists(vocabTxt) ? FromVocabTxt(vocabTxt, config) : throw Missing(folder, "vocab.txt");
+            case "DebertaV2Tokenizer" or "AlbertTokenizer" or "XLMRobertaTokenizer" or "CamembertTokenizer":
+                throw SentencePieceWithoutTokenizerJson(folder);
+            case "RobertaTokenizer" or "DebertaTokenizer":
+                return File.Exists(vocabJson) ? FromBpeFiles(folder, config) : throw Missing(folder, "vocab.json and merges.txt");
+            case { Length: > 0 } tokenizerClass:
+                throw new NotSupportedException(
+                    $"The folder '{folder}' has no tokenizer.json, which its tokenizer_class '{tokenizerClass}' needs here. Add the tokenizer.json of the model.");
+        }
+
+        if (File.Exists(vocabTxt))
+            return FromVocabTxt(vocabTxt, config);
+
+        if (sentencePiece != null)
+            throw SentencePieceWithoutTokenizerJson(folder);
+
+        throw new FileNotFoundException($"No tokenizer found in '{folder}'. Expected tokenizer.json or vocab.txt.");
+    }
+
+    private static FileNotFoundException Missing(string folder, string files)
+        => new($"The folder '{folder}' has neither tokenizer.json nor {files}, which its tokenizer_class reads.");
+
+    // transformers converts a SentencePiece model with the settings of its tokenizer class, which the model does not
+    // say, and tokenizer.json is the result of that conversion.
+    private static NotSupportedException SentencePieceWithoutTokenizerJson(string path)
+        => new($"'{path}' is a SentencePiece tokenizer without tokenizer.json, which is not supported: transformers converts " +
+            "the model with the settings of its tokenizer class, so the model alone does not tell the ids. Create tokenizer.json " +
+            "in Python with AutoTokenizer.from_pretrained(folder).save_pretrained(folder), or with the class of the model, " +
+            "such as DebertaV2Tokenizer, if the folder has no tokenizer_config.json.");
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // tokenizer.json
+    // ---------------------------------------------------------------------------------------------------------------
+
+    private static (TextEncoder, PairTemplate) FromTokenizerJson(string path)
+    {
+        using var document = JsonDocument.Parse(File.ReadAllText(path));
+        var root = document.RootElement;
+        if (!root.TryGetProperty("model", out var model) || model.ValueKind != JsonValueKind.Object)
+            throw new NotSupportedException($"The tokenizer.json '{path}' has no model.");
+
+        var template = ReadPostProcessor(Property(root, "post_processor"), path);
+        var normalizer = ReadNormalizer(Property(root, "normalizer"), path);
+        var preTokenizers = Flatten(Property(root, "pre_tokenizer"), "pretokenizers");
+
+        var (encodePart, vocabulary, size) = ModelType(model) switch
+        {
+            "WordPiece" => WordPiece(model, preTokenizers, path),
+            "BPE" => ByteLevelBpe(model, preTokenizers, path),
+            "Unigram" => Unigram(model, preTokenizers, path),
+            var type => throw Unsupported(path, $"the {type ?? "unknown"} model"),
+        };
+
+        return (new TextEncoder(ReadAddedTokens(root, vocabulary, size), normalizer, encodePart), template);
+    }
+
+    // The type of the model; older files write no type.
+    private static string? ModelType(JsonElement model)
+    {
+        if (model.TryGetProperty("type", out var type))
+            return type.GetString();
+
+        if (model.TryGetProperty("vocab", out var vocab) && vocab.ValueKind == JsonValueKind.Array)
+            return "Unigram";
+
+        return model.TryGetProperty("merges", out _) ? "BPE" : model.TryGetProperty("max_input_chars_per_word", out _) ? "WordPiece" : null;
+    }
+
+    private static (Action<string, List<int>>, IReadOnlyDictionary<string, int>, int) WordPiece(JsonElement model, List<JsonElement> preTokenizers, string path)
+    {
+        if (preTokenizers.Count == 0)
+            throw Unsupported(path, "a WordPiece model without a pre-tokenizer");
+
+        var splitters = preTokenizers.Select(item => TypeOf(item) switch
+        {
+            "BertPreTokenizer" => (WordSplitter)new BertWordSplitter(),
+            "WhitespaceSplit" => new WhitespaceSplitter(),
+            var type => throw Unsupported(path, $"the {type} pre-tokenizer with a WordPiece model"),
+        }).ToList();
+
+        var vocabulary = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var entry in model.GetProperty("vocab").EnumerateObject())
+            vocabulary[entry.Name] = entry.Value.GetInt32();
+
+        var wordPiece = new WordPieceModel(
+            vocabulary,
+            OptionalString(model, "unk_token") ?? "[UNK]",
+            OptionalString(model, "continuing_subword_prefix") ?? "##",
+            model.TryGetProperty("max_input_chars_per_word", out var max) && max.ValueKind == JsonValueKind.Number ? max.GetInt32() : 100);
+
+        return (TextEncoder.WordByWord(Splitter(splitters), wordPiece.Encode), vocabulary, vocabulary.Count);
+    }
+
+    // Byte-level BPE (GPT-2, RoBERTa, ModernBERT): the ByteLevel pre-tokenizer, and a BPE model without options.
+    private static (Action<string, List<int>>, IReadOnlyDictionary<string, int>, int) ByteLevelBpe(JsonElement model, List<JsonElement> preTokenizers, string path)
+    {
+        if (preTokenizers.Count != 1 || TypeOf(preTokenizers[0]) != "ByteLevel")
+            throw Unsupported(path, "a BPE model without the ByteLevel pre-tokenizer alone");
+
+        foreach (var (option, isDefault) in new (string, Func<JsonElement, bool>)[]
+        {
+            ("dropout", value => value.ValueKind == JsonValueKind.Null || (value.ValueKind == JsonValueKind.Number && value.GetDouble() == 0)),
+            ("unk_token", value => value.ValueKind == JsonValueKind.Null),
+            ("continuing_subword_prefix", value => value.ValueKind == JsonValueKind.Null || value.GetString() == string.Empty),
+            ("end_of_word_suffix", value => value.ValueKind == JsonValueKind.Null || value.GetString() == string.Empty),
+            ("fuse_unk", value => value.ValueKind == JsonValueKind.False),
+            ("byte_fallback", value => value.ValueKind == JsonValueKind.False),
+            ("ignore_merges", value => value.ValueKind == JsonValueKind.False),
+        })
+        {
+            if (model.TryGetProperty(option, out var value) && !isDefault(value))
+                throw Unsupported(path, $"the {option} option of the BPE model");
+        }
+
+        var byteLevel = preTokenizers[0];
+
+        // Older files write a merge as "a b", newer ones as ["a", "b"].
+        var merges = model.GetProperty("merges").EnumerateArray()
+            .Select(merge => merge.ValueKind == JsonValueKind.Array ? $"{merge[0].GetString()} {merge[1].GetString()}" : merge.GetString()!);
+        var vocabulary = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var entry in model.GetProperty("vocab").EnumerateObject())
+            vocabulary[entry.Name] = entry.Value.GetInt32();
+
+        var tokenizer = CreateByteLevelBpe(
+            vocabulary,
+            merges,
+            OptionalBoolean(byteLevel, "add_prefix_space") ?? true,
+            OptionalBoolean(byteLevel, "use_regex") ?? true);
+
+        return ((part, ids) => ids.AddRange(tokenizer.EncodeToIds(part)), vocabulary, vocabulary.Count);
+    }
+
+    private static (Action<string, List<int>>, IReadOnlyDictionary<string, int>, int) Unigram(JsonElement model, List<JsonElement> preTokenizers, string path)
+    {
+        if (OptionalBoolean(model, "byte_fallback") == true)
+            throw Unsupported(path, "the byte_fallback option of the Unigram model");
+
+        if (!model.TryGetProperty("unk_id", out var unknown) || unknown.ValueKind != JsonValueKind.Number)
+            throw Unsupported(path, "a Unigram model without unk_id");
+
+        var splitters = new List<WordSplitter>();
+        for (int i = 0; i < preTokenizers.Count; i++)
+        {
+            var item = preTokenizers[i];
+            switch (TypeOf(item))
+            {
+                case "WhitespaceSplit" when i < preTokenizers.Count - 1:
+                    splitters.Add(new WhitespaceSplitter());
+                    break;
+                case "Metaspace" when i == preTokenizers.Count - 1:
+                    splitters.Add(Metaspace(item, path));
+                    break;
+                case var type:
+                    throw Unsupported(path, $"the {type} pre-tokenizer with a Unigram model");
+            }
+        }
+
+        if (splitters.Count == 0)
+            throw Unsupported(path, "a Unigram model without the Metaspace pre-tokenizer");
+
+        var vocabulary = model.GetProperty("vocab").EnumerateArray()
+            .Select(entry => (entry[0].GetString()!, entry[1].GetDouble()))
+            .ToList();
+        var unigram = new UnigramModel(vocabulary, unknown.GetInt32());
+
+        return (TextEncoder.WordByWord(Splitter(splitters), unigram.Encode), unigram.Ids, unigram.Size);
+    }
+
+    // Metaspace with "▁" before each text ("always") or before none ("never"). An older file writes add_prefix_space.
+    private static MetaspaceSplitter Metaspace(JsonElement metaspace, string path)
+    {
+        string replacement = OptionalString(metaspace, "replacement") ?? "\u2581";
+        if (replacement.Length != 1)
+            throw Unsupported(path, $"the Metaspace replacement '{replacement}'");
+
+        string scheme = OptionalString(metaspace, "prepend_scheme") ?? "always";
+        if (OptionalBoolean(metaspace, "add_prefix_space") == false)
+            scheme = "never";
+
+        if (scheme is not ("always" or "never"))
+            throw Unsupported(path, $"the Metaspace prepend_scheme '{scheme}'");
+
+        return new MetaspaceSplitter(replacement[0], scheme == "always", OptionalBoolean(metaspace, "split") ?? true);
+    }
+
+    private static WordSplitter Splitter(List<WordSplitter> splitters) => splitters.Count == 1 ? splitters[0] : new SequenceSplitter(splitters);
+
+    private static TextNormalizer? ReadNormalizer(JsonElement? element, string path)
+    {
+        if (element is not { ValueKind: JsonValueKind.Object } normalizer)
+            return null;
+
+        switch (TypeOf(normalizer))
+        {
+            case "Sequence":
+                return new SequenceNormalizer(normalizer.GetProperty("normalizers").EnumerateArray()
+                    .Select(item => ReadNormalizer(item, path))
+                    .OfType<TextNormalizer>()
+                    .ToList());
+            case "BertNormalizer":
+                bool lowerCase = OptionalBoolean(normalizer, "lowercase") ?? true;
+                return new BertNormalizer(
+                    OptionalBoolean(normalizer, "clean_text") ?? true,
+                    OptionalBoolean(normalizer, "handle_chinese_chars") ?? true,
+                    OptionalBoolean(normalizer, "strip_accents") ?? lowerCase,
+                    lowerCase);
+            case "Lowercase":
+                return new LowercaseNormalizer();
+            case "StripAccents":
+                return new StripAccentsNormalizer();
+            case "NFC":
+                return new UnicodeFormNormalizer(NormalizationForm.FormC);
+            case "NFD":
+                return new UnicodeFormNormalizer(NormalizationForm.FormD);
+            case "NFKC":
+                return new UnicodeFormNormalizer(NormalizationForm.FormKC);
+            case "NFKD":
+                return new UnicodeFormNormalizer(NormalizationForm.FormKD);
+            case "Nmt":
+                return new NmtNormalizer();
+            case "Strip":
+                return new StripNormalizer(
+                    OptionalBoolean(normalizer, "strip_left") ?? throw Unsupported(path, "the Strip normalizer without strip_left"),
+                    OptionalBoolean(normalizer, "strip_right") ?? throw Unsupported(path, "the Strip normalizer without strip_right"));
+            case "Prepend":
+                return new PrependNormalizer(OptionalString(normalizer, "prepend") ?? throw Unsupported(path, "the Prepend normalizer without prepend"));
+            case "Replace":
+                string content = OptionalString(normalizer, "content") ?? throw Unsupported(path, "the Replace normalizer without content");
+                var pattern = normalizer.GetProperty("pattern");
+                if (OptionalString(pattern, "String") is { Length: > 0 } text)
+                    return new ReplaceNormalizer(text, runsOfSpaces: false, content);
+                if (OptionalString(pattern, "Regex") == ReplaceNormalizer.RunsOfSpaces)
+                    return new ReplaceNormalizer(null, runsOfSpaces: true, content);
+                throw Unsupported(path, "the Replace normalizer with this pattern");
+            case "Precompiled":
+                return OptionalString(normalizer, "precompiled_charsmap") is { Length: > 0 } charsMap
+                    ? new PrecompiledNormalizer(Convert.FromBase64String(charsMap))
+                    : throw Unsupported(path, "the Precompiled normalizer without precompiled_charsmap");
+            case var type:
+                throw Unsupported(path, $"the {type} normalizer");
+        }
+    }
+
+    private static PairTemplate ReadPostProcessor(JsonElement? element, string path)
+    {
+        var processors = Flatten(element, "processors").Where(item => TypeOf(item) != "ByteLevel").ToList();
+        if (processors.Count == 0)
+            throw new NotSupportedException(
+                $"The tokenizer.json '{path}' has no post_processor: Hugging Face tokenizers puts no special tokens around the texts of a pair.");
+
+        if (processors.Count > 1)
+            throw Unsupported(path, "a post_processor with more than one template");
+
+        var processor = processors[0];
+        switch (TypeOf(processor))
+        {
+            // "cls": ["[CLS]", 101], "sep": ["[SEP]", 102].
+            case "BertProcessing":
+                return PairTemplate.Bert(processor.GetProperty("cls")[1].GetInt32(), processor.GetProperty("sep")[1].GetInt32());
+            case "RobertaProcessing":
+                return PairTemplate.Roberta(processor.GetProperty("cls")[1].GetInt32(), processor.GetProperty("sep")[1].GetInt32());
+            case "TemplateProcessing":
+                var specials = processor.GetProperty("special_tokens");
+                var parts = new List<PairTemplate.Part>();
+                foreach (var item in processor.GetProperty("pair").EnumerateArray())
+                {
+                    if (item.TryGetProperty("SpecialToken", out var special))
+                    {
+                        string name = special.GetProperty("id").GetString()!;
+                        if (!specials.TryGetProperty(name, out var token))
+                            throw Unsupported(path, $"a pair template with the undefined special token '{name}'");
+
+                        parts.Add(new([.. token.GetProperty("ids").EnumerateArray().Select(id => id.GetInt32())], ' ', special.GetProperty("type_id").GetInt32()));
+                    }
+                    else if (item.TryGetProperty("Sequence", out var sequence))
+                    {
+                        string id = sequence.GetProperty("id").GetString()!;
+                        parts.Add(new(null, id == "A" ? 'A' : id == "B" ? 'B' : throw Unsupported(path, $"the sequence '{id}' of the pair template"), sequence.GetProperty("type_id").GetInt32()));
+                    }
+                    else
+                    {
+                        throw Unsupported(path, "a pair template with a part of an unknown kind");
+                    }
+                }
+
+                return new PairTemplate(parts);
+            case var type:
+                throw Unsupported(path, $"the {type} post_processor");
+        }
+    }
+
+    // The added tokens with the ids that Hugging Face tokenizers gives them, not those written in the file: the id
+    // of the token in the vocabulary of the model, or the next one after the vocabulary and the other added tokens.
+    private static List<AddedToken> ReadAddedTokens(JsonElement root, IReadOnlyDictionary<string, int> vocabulary, int vocabularySize)
+    {
+        var tokens = new Dictionary<string, AddedToken>(StringComparer.Ordinal);
+        if (!root.TryGetProperty("added_tokens", out var added) || added.ValueKind != JsonValueKind.Array)
+            return [];
+
+        int? maximum = null;
+        foreach (var entry in added.EnumerateArray())
+        {
+            if (ReadAddedToken(entry, -1, normalizedByDefault: true) is not { } token)
+                continue;
+
+            int id = tokens.TryGetValue(token.Content, out var existing) ? existing.Id
+                : vocabulary.TryGetValue(token.Content, out int inVocabulary) ? inVocabulary
+                : maximum is { } max && (max >= vocabularySize || vocabularySize == 0) ? max + 1
+                : vocabularySize;
+            tokens[token.Content] = token with { Id = id };
+            maximum = Math.Max(maximum ?? id, id);
+        }
+
+        return [.. tokens.Values];
+    }
+
+    private static AddedToken? ReadAddedToken(JsonElement token, int id, bool normalizedByDefault)
+        => token.ValueKind == JsonValueKind.Object && OptionalString(token, "content") is { Length: > 0 } content
+            ? new AddedToken(content, id,
+                OptionalBoolean(token, "lstrip") ?? false,
+                OptionalBoolean(token, "rstrip") ?? false,
+                OptionalBoolean(token, "single_word") ?? false,
+                OptionalBoolean(token, "normalized") ?? normalizedByDefault)
+            : null;
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // Folders and files without tokenizer.json
+    // ---------------------------------------------------------------------------------------------------------------
+
+    // vocab.txt as the BertTokenizer of transformers reads it: lower-cased unless do_lower_case is false, with the
+    // accents stripped when lower-casing unless strip_accents says otherwise, and [CLS] A [SEP] B [SEP].
+    private static (TextEncoder, PairTemplate) FromVocabTxt(string path, Config? config)
+    {
+        var vocabulary = new Dictionary<string, int>(StringComparer.Ordinal);
+        int line = 0;
+        foreach (string token in File.ReadLines(path))
+            vocabulary[token.TrimEnd('\r')] = line++;
+
+        bool lowerCase = config?.Boolean("do_lower_case") ?? true;
+        var normalizer = new BertNormalizer(
+            cleanText: true,
+            config?.Boolean("tokenize_chinese_chars") ?? true,
+            config?.Boolean("strip_accents") ?? lowerCase,
+            lowerCase);
+
+        string unknown = config?.Token("unk_token") ?? "[UNK]";
+        var wordPiece = new WordPieceModel(vocabulary, unknown, "##", 100);
+        var template = PairTemplate.Bert(
+            IdOf(vocabulary, config?.Token("cls_token") ?? "[CLS]", path),
+            IdOf(vocabulary, config?.Token("sep_token") ?? "[SEP]", path));
+        var addedTokens = SpecialTokens(config, vocabulary, unknown, "[SEP]", "[PAD]", "[CLS]", "[MASK]");
+
+        return (new TextEncoder(addedTokens, normalizer, TextEncoder.WordByWord(new BertWordSplitter(), wordPiece.Encode)), template);
+    }
+
+    // The vocab.json and merges.txt of a byte-level BPE: RoBERTa (<s> A </s></s> B </s>) or DeBERTa ([CLS] A [SEP] B [SEP]).
+    private static (TextEncoder, PairTemplate) FromBpeFiles(string folder, Config config)
+    {
+        string mergesPath = Path.Combine(folder, "merges.txt");
+        if (!File.Exists(mergesPath))
+            throw new FileNotFoundException($"BPE tokenizer requires merges.txt in '{folder}'.", mergesPath);
+
+        using var vocabJson = JsonDocument.Parse(File.ReadAllText(Path.Combine(folder, "vocab.json")));
+        var vocabulary = vocabJson.RootElement.EnumerateObject().ToDictionary(entry => entry.Name, entry => entry.Value.GetInt32(), StringComparer.Ordinal);
+        var merges = File.ReadAllLines(mergesPath).Where(line => line.Length > 0 && !line.StartsWith("#version", StringComparison.Ordinal));
+        var tokenizer = CreateByteLevelBpe(vocabulary, merges, config.Boolean("add_prefix_space") ?? false, useRegex: true);
+
+        bool roberta = config.TokenizerClass == "RobertaTokenizer";
+        string cls = config.Token("cls_token") ?? (roberta ? "<s>" : "[CLS]");
+        string sep = config.Token("sep_token") ?? (roberta ? "</s>" : "[SEP]");
+        var template = roberta
+            ? PairTemplate.Roberta(IdOf(vocabulary, cls, folder), IdOf(vocabulary, sep, folder))
+            : PairTemplate.Bert(IdOf(vocabulary, cls, folder), IdOf(vocabulary, sep, folder));
+        var addedTokens = SpecialTokens(config, vocabulary, config.Token("unk_token") ?? (roberta ? "<unk>" : "[UNK]"),
+            sep, config.Token("pad_token") ?? (roberta ? "<pad>" : "[PAD]"), cls, config.Token("mask_token") ?? (roberta ? "<mask>" : "[MASK]"),
+            config.Token("bos_token") ?? cls, config.Token("eos_token") ?? sep);
+
+        return (new TextEncoder(addedTokens, normalizer: null, (part, ids) => ids.AddRange(tokenizer.EncodeToIds(part))), template);
+    }
+
+    // The special tokens that transformers matches in a text: those of tokenizer_config.json, or the default ones,
+    // as they are in the vocabulary, and the added_tokens_decoder of tokenizer_config.json.
+    private static List<AddedToken> SpecialTokens(Config? config, IReadOnlyDictionary<string, int> vocabulary, string unknown, params string[] defaults)
+    {
+        var tokens = new Dictionary<string, AddedToken>(StringComparer.Ordinal);
+        foreach (string name in new[] { "unk_token", "sep_token", "pad_token", "cls_token", "mask_token", "bos_token", "eos_token" })
+        {
+            if (config?.AddedToken(name) is { } token && vocabulary.TryGetValue(token.Content, out int id))
+                tokens[token.Content] = token with { Id = id };
+        }
+
+        foreach (string content in defaults.Prepend(unknown))
+        {
+            if (!tokens.ContainsKey(content) && vocabulary.TryGetValue(content, out int id))
+                tokens[content] = new AddedToken(content, id);
+        }
+
+        foreach (var token in config?.DecoderTokens() ?? [])
+            tokens[token.Content] = token;
+
+        return [.. tokens.Values];
+    }
+
+    private static int IdOf(IReadOnlyDictionary<string, int> vocabulary, string token, string path)
+        => vocabulary.TryGetValue(token, out int id)
+            ? id
+            : throw new NotSupportedException($"The vocabulary of '{path}' has no '{token}' for the pairs of texts.");
+
     // A plain byte-level BPE. CodeGenTokenizer is not used: it gives runs of spaces and tabs ids of its own,
     // which are other tokens for these models.
-    private static Tokenizer CreateByteLevelBpe(JsonElement vocab, IEnumerable<string> merges, bool addPrefixSpace)
-        => BpeTokenizer.Create(new BpeOptions(vocab.EnumerateObject().Select(entry => new KeyValuePair<string, int>(entry.Name, entry.Value.GetInt32())).ToList())
+    private static Tokenizer CreateByteLevelBpe(IEnumerable<KeyValuePair<string, int>> vocabulary, IEnumerable<string> merges, bool addPrefixSpace, bool useRegex)
+        => BpeTokenizer.Create(new BpeOptions(vocabulary.ToList())
         {
             Merges = merges.ToList(),
             ByteLevel = true,
-            PreTokenizer = new RegexPreTokenizer(ByteLevelWords, null),
+            PreTokenizer = useRegex ? new RegexPreTokenizer(ByteLevelWords, null) : new WholeText(),
             Normalizer = addPrefixSpace ? new PrefixSpaceNormalizer() : null,
         });
+
+    // The ByteLevel pre-tokenizer without use_regex: the text is one word.
+    private sealed class WholeText : PreTokenizer
+    {
+        public override IEnumerable<(int Offset, int Length)> PreTokenize(string text) => text.Length > 0 ? [(0, text.Length)] : [];
+
+        public override IEnumerable<(int Offset, int Length)> PreTokenize(ReadOnlySpan<char> text) => text.Length > 0 ? [(0, text.Length)] : [];
+    }
 
     // The add_prefix_space of the ByteLevel pre-tokenizer: a space before a text that does not start with one.
     private sealed class PrefixSpaceNormalizer : Normalizer
@@ -704,48 +516,96 @@ internal static class TokenizerFactory
         public override string Normalize(ReadOnlySpan<char> original) => Normalize(original.ToString());
     }
 
-    private static Tokenizer LoadUnigram(string path)
+    // ---------------------------------------------------------------------------------------------------------------
+    // JSON
+    // ---------------------------------------------------------------------------------------------------------------
+
+    private static JsonElement? Property(JsonElement element, string name)
+        => element.TryGetProperty(name, out var value) && value.ValueKind != JsonValueKind.Null ? value : null;
+
+    // The items of a Sequence, or the element alone.
+    private static List<JsonElement> Flatten(JsonElement? element, string itemsName)
     {
-        using var stream = File.OpenRead(path);
-        return SentencePieceTokenizer.CreateFromTokenizerJson(stream, addBeginningOfSentence: false, addEndOfSentence: false);
-    }
-
-    // The WordPiece model of a tokenizer.json, with its own BertNormalizer.
-    private static Tokenizer LoadWordPiece(JsonElement root, JsonElement model)
-    {
-        // As the BertNormalizer of tokenizers: strip_accents null strips them when lower-casing.
-        var normalizer = root.TryGetProperty("normalizer", out var n) ? n : default;
-        bool lowerCase = OptionalBoolean(normalizer, "lowercase") ?? true;
-        bool stripAccents = OptionalBoolean(normalizer, "strip_accents") ?? lowerCase;
-        bool cleanText = OptionalBoolean(normalizer, "clean_text") ?? true;
-        bool chineseCharacters = OptionalBoolean(normalizer, "handle_chinese_chars") ?? true;
-
-        using var stream = WordPieceVocabulary(model);
-        return CreateWordPiece(
-            stream,
-            new BertTextNormalizer(cleanText, chineseCharacters, stripAccents, lowerCase),
-            model.TryGetProperty("unk_token", out var unknown) && unknown.GetString() is { Length: > 0 } unknownToken ? unknownToken : "[UNK]",
-            model.TryGetProperty("continuing_subword_prefix", out var prefix) && prefix.GetString() is { } prefixText ? prefixText : "##",
-            model.TryGetProperty("max_input_chars_per_word", out var max) && max.ValueKind == JsonValueKind.Number ? max.GetInt32() : 100);
-    }
-
-    private static Tokenizer LoadFromVocabFile(string path)
-    {
-        var ext = Path.GetExtension(path).ToLowerInvariant();
-        if (Path.GetFileName(path).Equals("sentencepiece.bpe.model", StringComparison.OrdinalIgnoreCase))
-            throw ShiftedIds(Path.GetDirectoryName(path) ?? path);
-
-        using var stream = File.OpenRead(path);
-        return ext switch
+        var items = new List<JsonElement>();
+        if (element is { ValueKind: JsonValueKind.Object } value)
         {
-            // The defaults of the BertTokenizer of transformers: lower-cased, with the accents stripped.
-            ".txt" => CreateWordPiece(stream, new BertTextNormalizer(cleanText: true, handleChineseChars: true, stripAccents: true, lowerCase: true), "[UNK]"),
-            // Without the beginning-of-sentence token: the pair tokenizer adds the special tokens itself.
-            ".model" => SentencePieceTokenizer.Create(stream, addBeginningOfSentence: false, addEndOfSentence: false),
-            _ => throw new NotSupportedException(
-                $"Unsupported vocab file extension '{ext}'. " +
-                $"Use .txt for BERT/WordPiece, .model for SentencePiece, " +
-                $"or point to a directory with tokenizer_config.json.")
-        };
+            if (TypeOf(value) == "Sequence" && value.TryGetProperty(itemsName, out var nested))
+            {
+                foreach (var item in nested.EnumerateArray())
+                    items.AddRange(Flatten(item, itemsName));
+            }
+            else
+            {
+                items.Add(value);
+            }
+        }
+
+        return items;
+    }
+
+    private static string? TypeOf(JsonElement element) => OptionalString(element, "type");
+
+    private static string? OptionalString(JsonElement element, string name)
+        => element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString()
+            : null;
+
+    // A JSON true or false; null when the property is missing or null.
+    private static bool? OptionalBoolean(JsonElement element, string name)
+        => element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value)
+            && value.ValueKind is JsonValueKind.True or JsonValueKind.False
+                ? value.ValueKind == JsonValueKind.True
+                : null;
+
+    private static NotSupportedException Unsupported(string path, string what)
+        => new($"The tokenizer '{path}' has {what}, which is not supported: it could give other ids than Hugging Face tokenizers.");
+
+    /// <summary>The tokenizer_config.json of a folder without tokenizer.json.</summary>
+    private sealed class Config
+    {
+        private readonly JsonElement _root;
+
+        private Config(JsonElement root, string tokenizerClass)
+        {
+            _root = root;
+            TokenizerClass = tokenizerClass;
+        }
+
+        // The class without the "Fast" of the fast tokenizers of transformers 4.
+        public string TokenizerClass { get; }
+
+        public static Config? Read(string path)
+        {
+            if (!File.Exists(path))
+                return null;
+
+            using var document = JsonDocument.Parse(File.ReadAllText(path));
+            var root = document.RootElement.Clone();
+            string tokenizerClass = OptionalString(root, "tokenizer_class") ?? string.Empty;
+            return new Config(root, tokenizerClass.EndsWith("Fast", StringComparison.Ordinal) ? tokenizerClass[..^4] : tokenizerClass);
+        }
+
+        public bool? Boolean(string name) => OptionalBoolean(_root, name);
+
+        // A token of the configuration, written as a string or as an added token with its content.
+        public string? Token(string name) => AddedToken(name)?.Content;
+
+        public AddedToken? AddedToken(string name)
+        {
+            if (!_root.TryGetProperty(name, out var token))
+                return null;
+
+            return token.ValueKind == JsonValueKind.String && token.GetString() is { Length: > 0 } text
+                ? new AddedToken(text, -1)
+                : ReadAddedToken(token, -1, normalizedByDefault: false);
+        }
+
+        public IEnumerable<AddedToken> DecoderTokens()
+            => _root.TryGetProperty("added_tokens_decoder", out var decoder) && decoder.ValueKind == JsonValueKind.Object
+                ? decoder.EnumerateObject()
+                    .Where(entry => int.TryParse(entry.Name, out _))
+                    .Select(entry => ReadAddedToken(entry.Value, int.Parse(entry.Name), normalizedByDefault: false))
+                    .OfType<AddedToken>()
+                : [];
     }
 }

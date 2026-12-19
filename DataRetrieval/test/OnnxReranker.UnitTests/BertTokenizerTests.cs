@@ -31,6 +31,8 @@ public class BertTokenizerTests
         string tokenizerJson = $$"""
             {
               "normalizer": { "type": "BertNormalizer", "clean_text": true, "handle_chinese_chars": true, "strip_accents": {{stripAccents}}, "lowercase": true },
+              "pre_tokenizer": { "type": "BertPreTokenizer" },
+              "post_processor": { "type": "BertProcessing", "sep": ["[SEP]", 3], "cls": ["[CLS]", 2] },
               "model": { "type": "WordPiece", "unk_token": "[UNK]", "continuing_subword_prefix": "##", "max_input_chars_per_word": 100,
                 "vocab": { "[PAD]": 0, "[UNK]": 1, "[CLS]": 2, "[SEP]": 3, "[MASK]": 4, "cafe": 5, "hello": 6 } }
             }
@@ -61,9 +63,8 @@ public class BertTokenizerTests
     public void MatchesTheSpecialTokensWrittenInTheText()
     {
         // [SEP] in a text is the special token, not "[", "sep" and "]", as in transformers.
-        var ids = InFolder([("vocab.txt", Vocabulary)], folder => new TextPairTokenizer(
-            TokenizerFactory.LoadTokenizer(folder), 64, 2, 3, addedTokens: TokenizerFactory.DiscoverAddedTokens(folder))
-            .TokenizePairs(["hello [SEP] cafe"], ["a"]).TokenIds[0]);
+        var ids = InFolder([("vocab.txt", Vocabulary)], folder =>
+            TokenizerFactory.CreatePairTokenizer(folder, 64).TokenizePairs(["hello [SEP] cafe"], ["a"]).TokenIds[0]);
 
         Assert.Equal(new long[] { 2, 6, 3, 5, 3, 7, 3 }, ids);
     }
@@ -81,6 +82,8 @@ public class BertTokenizerTests
         const string TokenizerJson = """
             {
               "normalizer": { "type": "BertNormalizer", "lowercase": false, "strip_accents": false },
+              "pre_tokenizer": { "type": "BertPreTokenizer" },
+              "post_processor": { "type": "BertProcessing", "sep": ["[SEP]", 3], "cls": ["[CLS]", 2] },
               "model": { "type": "WordPiece", "unk_token": "[UNK]",
                 "vocab": { "[PAD]": 0, "[UNK]": 1, "[CLS]": 2, "[SEP]": 3, "[MASK]": 4, "Hello": 5, "hello": 6 } }
             }
@@ -88,7 +91,7 @@ public class BertTokenizerTests
 
         var ids = InFolder(
             [("tokenizer.json", TokenizerJson), ("vocab.txt", "[PAD]\n[UNK]\n[CLS]\n[SEP]\n[MASK]\nHello\nhello\n")],
-            folder => TokenizerFactory.LoadTokenizer(Path.Combine(folder, "tokenizer.json")).EncodeToIds("Hello"));
+            folder => TokenizerFactory.CreatePairTokenizer(Path.Combine(folder, "tokenizer.json"), 64).Encode("Hello"));
 
         Assert.Equal([5], ids);
     }
@@ -105,9 +108,12 @@ public class BertTokenizerTests
             ? [("vocab.txt", Vocabulary), ("tokenizer_config.json", """{ "tokenizer_class": "BertTokenizer" }""")]
             : [("vocab.txt", Vocabulary)];
 
-        var found = InFolder(files, f => TokenizerFactory.DiscoverSpecialTokens(folder ? f : Path.Combine(f, "vocab.txt")));
+        var specialTokens = InFolder(files, f => TokenizerFactory.Load(folder ? f : Path.Combine(f, "vocab.txt")).Template.Parts
+            .Where(part => part.Ids != null)
+            .SelectMany(part => part.Ids!)
+            .ToArray());
 
-        Assert.Equal(((int?)2, (int?)3, false), found);
+        Assert.Equal([2, 3, 3], specialTokens);
     }
 
     [Theory]
@@ -115,23 +121,21 @@ public class BertTokenizerTests
     [InlineData(false)]
     public void PreparesAPairFromTheVocabularyAlone(bool folder)
     {
-        // As CrossEncoderReranker prepares it, with TokenizerPath naming the folder or vocab.txt itself.
-        var ids = InFolder([("vocab.txt", Vocabulary)], f =>
-        {
-            string path = folder ? f : Path.Combine(f, "vocab.txt");
-            var (bos, sep, doubleSeparator) = TokenizerFactory.DiscoverSpecialTokens(path);
-            return new TextPairTokenizer(
-                TokenizerFactory.LoadTokenizer(path), 64, bos!.Value, sep!.Value, doubleSeparator,
-                TokenizerFactory.DiscoverNormalization(path),
-                TokenizerFactory.DiscoverAddedTokens(path),
-                TokenizerFactory.DiscoverTrailingSpaceToken(path)).TokenizePairs(["Hello"], ["cafe"]).TokenIds[0];
-        });
+        // As CrossEncoderReranker prepares it, with TokenizerPath naming the folder or vocab.txt itself: the second
+        // text and its [SEP] have the token type id 1, as in BERT.
+        var batch = InFolder([("vocab.txt", Vocabulary)], f =>
+            TokenizerFactory.CreatePairTokenizer(folder ? f : Path.Combine(f, "vocab.txt"), 64).TokenizePairs(["Hello"], ["cafe"]));
 
-        Assert.Equal(new long[] { 2, 6, 3, 5, 3 }, ids);
+        Assert.Equal(new long[] { 2, 6, 3, 5, 3 }, batch.TokenIds[0]);
+        Assert.Equal(new long[] { 0, 0, 0, 1, 1 }, batch.TokenTypeIds[0]);
     }
 
+    // The tokens of a text, named by the lines of Vocabulary.
     private static string Tokens(string text, params (string Name, string Content)[] files)
-        => InFolder(files, folder => string.Join(" ", TokenizerFactory.LoadTokenizer(folder).EncodeToTokens(text, out _).Select(t => t.Value)));
+    {
+        string[] lines = Vocabulary.Split('\n');
+        return InFolder(files, folder => string.Join(" ", TokenizerFactory.CreatePairTokenizer(folder, 64).Encode(text).Select(id => lines[id])));
+    }
 
     private static T InFolder<T>((string Name, string Content)[] files, Func<string, T> use)
     {

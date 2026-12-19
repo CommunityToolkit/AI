@@ -13,12 +13,16 @@ public sealed class CrossEncoderRerankerOptions
 
     /// <summary>
     /// Path to tokenizer artifacts — either a directory containing tokenizer_config.json
-    /// (or tokenizer.json, vocab.txt, tokenizer.model, etc.) or a direct path to one of those files.
+    /// (or tokenizer.json, vocab.txt, etc.) or a direct path to one of those files.
     /// </summary>
     /// <remarks>
-    /// A directory is read as transformers reads it: with tokenizer_config.json its class decides, and without it
-    /// tokenizer.json comes before vocab.txt and the SentencePiece models. A file is read alone, as Hugging Face
-    /// tokenizers reads a tokenizer.json; tokenizer_config.json is read with its directory.
+    /// tokenizer.json is read as Hugging Face tokenizers reads it, whatever is next to it. A tokenizer.json with a part
+    /// that the reranker does not reproduce exactly, such as a normalizer or a pre-tokenizer of another kind, throws
+    /// <see cref="NotSupportedException"/>. Without tokenizer.json, a directory is read from vocab.txt as BERT, or from
+    /// vocab.json and merges.txt, with the settings and the special tokens of its tokenizer_config.json. A vocab.txt
+    /// named alone is read alone; tokenizer_config.json is read with its directory. A SentencePiece model needs
+    /// tokenizer.json, which transformers writes with <c>AutoTokenizer.from_pretrained(directory).save_pretrained(directory)</c>;
+    /// without it the reranker throws <see cref="NotSupportedException"/>.
     /// </remarks>
     public required string TokenizerPath { get; set; }
 

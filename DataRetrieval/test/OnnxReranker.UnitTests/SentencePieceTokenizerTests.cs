@@ -5,6 +5,10 @@ using CommunityToolkit.DataRetrieval.OnnxReranker.Internal;
 
 namespace CommunityToolkit.DataRetrieval.OnnxReranker.UnitTests;
 
+/// <summary>
+/// Re-rankers with a SentencePiece vocabulary, read from their tokenizer.json. The ids in the comments are those that
+/// Hugging Face tokenizers 0.23.3 gives.
+/// </summary>
 public class SentencePieceTokenizerTests(TokenizerFiles files)
 {
     // BAAI/bge-reranker-base, as its tokenizer.json numbers the vocabulary: <s> 0, </s> 2, ▁Hello 35378,
@@ -12,17 +16,13 @@ public class SentencePieceTokenizerTests(TokenizerFiles files)
     [Fact]
     public void GivesAnXlmRobertaModelTheIdsOfItsVocabulary()
     {
-        var tokenizer = TokenizerFactory.LoadTokenizer(files.XlmRoberta);
-
-        Assert.Equal([35378, 8999], tokenizer.EncodeToIds("Hello world"));
+        Assert.Equal([35378, 8999], TokenizerFactory.CreatePairTokenizer(files.XlmRoberta, 64).Encode("Hello world"));
     }
 
     [Fact]
     public void EncodesAPairForAnXlmRobertaModel()
     {
-        var batch = PairTokenizer(files.XlmRoberta).TokenizePairs(["Hello world"], ["Hello"]);
-
-        Assert.Equal(new long[] { 0, 35378, 8999, 2, 2, 35378, 2 }, batch.TokenIds[0]);
+        Assert.Equal(new long[] { 0, 35378, 8999, 2, 2, 35378, 2 }, Pair(files.XlmRoberta, "Hello world", "Hello"));
     }
 
     [Fact]
@@ -37,8 +37,7 @@ public class SentencePieceTokenizerTests(TokenizerFiles files)
                 Path.Combine(folder, "tokenizer_config.json"),
                 """{ "tokenizer_class": "TokenizersBackend", "cls_token": "<s>", "sep_token": "</s>" }""");
 
-            Assert.Equal(((int?)0, (int?)2, true), TokenizerFactory.DiscoverSpecialTokens(folder));
-            Assert.Equal(new long[] { 0, 35378, 8999, 2, 2, 35378, 2 }, PairTokenizer(folder).TokenizePairs(["Hello world"], ["Hello"]).TokenIds[0]);
+            Assert.Equal(new long[] { 0, 35378, 8999, 2, 2, 35378, 2 }, Pair(folder, "Hello world", "Hello"));
         }
         finally
         {
@@ -46,16 +45,29 @@ public class SentencePieceTokenizerTests(TokenizerFiles files)
         }
     }
 
-    [Fact]
-    public void RefusesTheSentencePieceModelOfXlmRobertaWithoutTokenizerJson()
+    [Theory]
+    [InlineData("sentencepiece.bpe.model", """{ "tokenizer_class": "XLMRobertaTokenizer" }""")]
+    [InlineData("spm.model", """{ "tokenizer_class": "DebertaV2Tokenizer" }""")]
+    [InlineData("spm.model", null)]
+    public void RefusesASentencePieceModelWithoutTokenizerJson(string model, string? config)
     {
-        string folder = TokenizerFiles.CopyOf(files.XlmRoberta, "tokenizer_config.json", "sentencepiece.bpe.model");
+        // transformers converts the model with the settings of its tokenizer class, which the model does not say, so
+        // only tokenizer.json tells the ids. The model is not read: an empty file stands for it.
+        string folder = Path.Combine(Path.GetTempPath(), "dataretrieval-sentencepiece-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
         try
         {
-            Assert.Throws<NotSupportedException>(() => TokenizerFactory.LoadTokenizer(folder));
+            File.WriteAllText(Path.Combine(folder, model), string.Empty);
+            if (config != null)
+            {
+                File.WriteAllText(Path.Combine(folder, "tokenizer_config.json"), config);
+            }
 
-            File.Delete(Path.Combine(folder, "tokenizer_config.json"));
-            Assert.Throws<NotSupportedException>(() => TokenizerFactory.LoadTokenizer(folder));
+            foreach (string path in new[] { folder, Path.Combine(folder, model) })
+            {
+                var error = Assert.Throws<NotSupportedException>(() => TokenizerFactory.CreatePairTokenizer(path, 64));
+                Assert.Contains("save_pretrained", error.Message);
+            }
         }
         finally
         {
@@ -63,37 +75,17 @@ public class SentencePieceTokenizerTests(TokenizerFiles files)
         }
     }
 
-    // mixedbread-ai/mxbai-rerank-xsmall-v1: [CLS] 1, [SEP] 2, ▁Hello 5365, ▁world 447, both in tokenizer.json
-    // and in spm.model.
+    // mixedbread-ai/mxbai-rerank-xsmall-v1: [CLS] 1, [SEP] 2, ▁Hello 5365, ▁world 447.
     [Fact]
     public void GivesADebertaModelTheIdsOfItsVocabulary()
     {
-        var tokenizer = TokenizerFactory.LoadTokenizer(files.Deberta);
-
-        Assert.Equal([5365, 447], tokenizer.EncodeToIds("Hello world"));
-    }
-
-    [Fact]
-    public void ReadsASentencePieceModelWithoutItsBeginningOfSentenceToken()
-    {
-        // The pair tokenizer adds the special tokens itself.
-        string folder = TokenizerFiles.CopyOf(files.Deberta, "tokenizer_config.json", "spm.model");
-        try
-        {
-            Assert.Equal([5365, 447], TokenizerFactory.LoadTokenizer(folder).EncodeToIds("Hello world"));
-        }
-        finally
-        {
-            Directory.Delete(folder, recursive: true);
-        }
+        Assert.Equal([5365, 447], TokenizerFactory.CreatePairTokenizer(files.Deberta, 64).Encode("Hello world"));
     }
 
     [Fact]
     public void EncodesAPairForADebertaModel()
     {
-        var batch = PairTokenizer(files.Deberta).TokenizePairs(["Hello world"], ["Hello"]);
-
-        Assert.Equal(new long[] { 1, 5365, 447, 2, 5365, 2 }, batch.TokenIds[0]);
+        Assert.Equal(new long[] { 1, 5365, 447, 2, 5365, 2 }, Pair(files.Deberta, "Hello world", "Hello"));
     }
 
     [Theory]
@@ -103,26 +95,47 @@ public class SentencePieceTokenizerTests(TokenizerFiles files)
     {
         // As Hugging Face tokenizers: the Metaspace pre-tokenizer gives a text, or a part of it before an added
         // token, that ends with white space a last "▁" (6).
-        Assert.Equal(ids, PairTokenizer(files.XlmRoberta).TokenizePairs([query], [passage]).TokenIds[0]);
+        Assert.Equal(ids, Pair(files.XlmRoberta, query, passage));
     }
 
     [Fact]
     public void DropsTheSpaceAtTheEndOfADebertaText()
     {
-        // DeBERTa-v3 splits on white space before Metaspace: a space at the end gives no token.
-        var batch = PairTokenizer(files.Deberta).TokenizePairs(["Hello world "], ["Hello\n"]);
-
-        Assert.Equal(new long[] { 1, 5365, 447, 2, 5365, 2 }, batch.TokenIds[0]);
+        // The normalizer of DeBERTa-v3 strips the white space at both ends: a space at the end gives no token.
+        Assert.Equal(new long[] { 1, 5365, 447, 2, 5365, 2 }, Pair(files.Deberta, "Hello world ", "Hello\n"));
     }
 
-    // The pair tokenizer as CrossEncoderReranker makes it.
-    private static TextPairTokenizer PairTokenizer(string folder)
+    [Theory]
+    // <mask> is matched in the normalized text, where the full-width ＜mask＞ is <mask>.
+    [InlineData("\uFF1Cmask\uFF1E", new[] { 250001 })]
+    // The character map of the model drops \u0001 and \u007F; \u0000 is <unk> (3), and \u0085 is a piece.
+    [InlineData("control\u0000\u0001\u007F\u0085chars", new[] { 6226, 3, 97636, 9254, 7 })]
+    // A grapheme of six UTF-8 bytes or more goes through the character map one character at a time: these
+    // conjoining jamo stay apart, and ᆨ is <unk>.
+    [InlineData("\u1100\u1161\u11A8 jamo", new[] { 6, 244134, 246073, 3, 79, 432 })]
+    // The character map makes ">" and the combining U+0338 one "≯" (<unk>): there is no <mask> left to match.
+    [InlineData("a<mask>\u0338b", new[] { 10, 16093, 1510, 92, 3, 275 })]
+    public void EncodesAnXlmRobertaTextAsHuggingFaceTokenizers(string text, int[] ids)
     {
-        var (bos, sep, doubleSeparator) = TokenizerFactory.DiscoverSpecialTokens(folder);
-        return new TextPairTokenizer(
-            TokenizerFactory.LoadTokenizer(folder), 64, bos!.Value, sep!.Value, doubleSeparator,
-            TokenizerFactory.DiscoverNormalization(folder),
-            TokenizerFactory.DiscoverAddedTokens(folder),
-            TokenizerFactory.DiscoverTrailingSpaceToken(folder));
+        Assert.Equal(ids, TokenizerFactory.CreatePairTokenizer(files.XlmRoberta, 512).Encode(text));
     }
+
+    [Theory]
+    // \u0000 and \u0085, which the vocabulary does not have, are one [UNK] (3).
+    [InlineData("control\u0000\u0001\u007F\u0085chars", new[] { 719, 3, 18384, 268 })]
+    // ᅡ and ᆨ, two unknown characters in a row, are one [UNK].
+    [InlineData("\u1100\u1161\u11A8 jamo", new[] { 507, 127449, 3, 8627, 795 })]
+    // A grapheme shorter than six UTF-8 bytes becomes what the character map gives its shortest prefix: "e" and the
+    // first accent are "é", and the second accent goes.
+    [InlineData("e\u0301\u0301 double combining", new[] { 14287, 1664, 8208 })]
+    // [UNK] is matched in the normalized text, where the full-width ［UNK］ is [UNK].
+    [InlineData("[UNK] and [unk] and \uFF3BUNK\uFF3D", new[] { 3, 263, 647, 38838, 592, 263, 507, 3 })]
+    public void EncodesADebertaTextAsHuggingFaceTokenizers(string text, int[] ids)
+    {
+        Assert.Equal(ids, TokenizerFactory.CreatePairTokenizer(files.Deberta, 512).Encode(text));
+    }
+
+    // The pair as CrossEncoderReranker prepares it.
+    private static long[] Pair(string folder, string query, string passage)
+        => TokenizerFactory.CreatePairTokenizer(folder, 64).TokenizePairs([query], [passage]).TokenIds[0];
 }

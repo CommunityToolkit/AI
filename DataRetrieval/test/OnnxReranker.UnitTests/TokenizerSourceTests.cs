@@ -6,7 +6,8 @@ using CommunityToolkit.DataRetrieval.OnnxReranker.Internal;
 namespace CommunityToolkit.DataRetrieval.OnnxReranker.UnitTests;
 
 /// <summary>
-/// The files a tokenizer is read from: a folder as transformers 5 reads it, a file named alone as itself.
+/// The files a tokenizer is read from: tokenizer.json as it is, in a folder or named alone, and the other files of a
+/// folder only without it.
 /// </summary>
 public class TokenizerSourceTests(RerankerModel model)
 {
@@ -57,50 +58,35 @@ public class TokenizerSourceTests(RerankerModel model)
             Assert.Equal(LowerCased, Pair(Path.Combine(folder, "vocab.txt"))));
     }
 
-    [Fact]
-    public void ReadsTokenizerJsonAsItIsForAGenericClass()
+    [Theory]
+    [InlineData("""{ "tokenizer_class": "TokenizersBackend" }""")]
+    [InlineData("""{ "tokenizer_class": "BertTokenizerFast", "do_lower_case": false }""")]
+    [InlineData("""{ "tokenizer_class": "BertTokenizer" }""")]
+    [InlineData("""{ "tokenizer_class": "BertTokenizer", "do_lower_case": true }""")]
+    [InlineData("{")]
+    public void ReadsTokenizerJsonAsItIsWhateverTheConfigurationSays(string config)
     {
-        // TokenizersBackend names no separators: they come from the pair template of tokenizer.json.
-        InFolder([("tokenizer.json", CasedTokenizerJson), ("tokenizer_config.json", """{ "tokenizer_class": "TokenizersBackend" }""")], folder =>
-        {
-            Assert.Equal(((int?)2, (int?)3, false), TokenizerFactory.DiscoverSpecialTokens(folder));
-            Assert.Equal(Cased, Pair(folder));
-        });
-    }
-
-    [Fact]
-    public void ReadsTheVocabularyOfTokenizerJsonForABertClass()
-    {
-        // As BertTokenizer of transformers 5: no vocab.txt is needed, and the configuration says whether to lower-case.
-        InFolder([("tokenizer.json", CasedTokenizerJson), ("tokenizer_config.json", """{ "tokenizer_class": "BertTokenizerFast", "do_lower_case": false }""")], folder =>
+        // tokenizer.json has the whole tokenizer, as Hugging Face tokenizers reads it: the configuration next to it,
+        // even one that is not JSON, changes nothing.
+        InFolder([("tokenizer.json", CasedTokenizerJson), ("tokenizer_config.json", config)], folder =>
         {
             Assert.Equal(Cased, Pair(folder));
-            Assert.Equal(Cased, Pair(Path.Combine(folder, "tokenizer_config.json")));
-        });
-    }
-
-    [Fact]
-    public void LowerCasesForABertClassWithoutDoLowerCase()
-    {
-        // transformers 5 lower-cases by default for a BERT class, whatever the normalizer of tokenizer.json says;
-        // tokenizer.json named alone is read as it is.
-        InFolder([("tokenizer.json", CasedTokenizerJson), ("tokenizer_config.json", """{ "tokenizer_class": "BertTokenizer" }""")], folder =>
-        {
-            Assert.Equal(LowerCased, Pair(folder));
             Assert.Equal(Cased, Pair(Path.Combine(folder, "tokenizer.json")));
         });
     }
 
     [Fact]
-    public void TakesTheSeparatorsOfTheConfigurationWithoutAPairTemplate()
+    public void RefusesATokenizerJsonWithoutAPairTemplate()
     {
+        // Without a post_processor, Hugging Face tokenizers puts no special tokens around the two texts, which is
+        // not the pair that a cross-encoder reads.
         string withoutTemplate = string.Join("\n", CasedTokenizerJson.Split('\n').Where(line => !line.Contains("post_processor")));
         Assert.DoesNotContain("post_processor", withoutTemplate);
 
         InFolder([("tokenizer.json", withoutTemplate), ("tokenizer_config.json", """{ "tokenizer_class": "TokenizersBackend", "cls_token": "[CLS]", "sep_token": "[SEP]" }""")], folder =>
         {
-            Assert.Equal(((int?)2, (int?)3, false), TokenizerFactory.DiscoverSpecialTokens(folder));
-            Assert.Equal(((int?)2, (int?)3, false), TokenizerFactory.DiscoverSpecialTokens(Path.Combine(folder, "tokenizer.json")));
+            Assert.Throws<NotSupportedException>(() => Pair(folder));
+            Assert.Throws<NotSupportedException>(() => Pair(Path.Combine(folder, "tokenizer.json")));
         });
     }
 
@@ -115,10 +101,8 @@ public class TokenizerSourceTests(RerankerModel model)
             File.Copy(Path.Combine(model.TokenizerPath, "tokenizer.json"), Path.Combine(folder, "tokenizer.json"));
             File.WriteAllText(Path.Combine(folder, "tokenizer_config.json"), """{ "tokenizer_class": "RobertaTokenizer" }""");
 
-            Assert.Equal(
-                TokenizerFactory.LoadTokenizer(Path.Combine(folder, "tokenizer.json")).EncodeToIds("Hello world"),
-                TokenizerFactory.LoadTokenizer(folder).EncodeToIds("Hello world"));
-            Assert.Equal(((int?)50281, (int?)50282, false), TokenizerFactory.DiscoverSpecialTokens(folder));
+            Assert.Equal(Pair(Path.Combine(folder, "tokenizer.json")), Pair(folder));
+            Assert.Equal(50281, Pair(folder)[0]);
         }
         finally
         {
@@ -128,14 +112,7 @@ public class TokenizerSourceTests(RerankerModel model)
 
     // The pair ("Hello", "hello") as CrossEncoderReranker prepares it from the path.
     private static long[] Pair(string path)
-    {
-        var (bos, sep, doubleSeparator) = TokenizerFactory.DiscoverSpecialTokens(path);
-        return new TextPairTokenizer(
-            TokenizerFactory.LoadTokenizer(path), 64, bos!.Value, sep!.Value, doubleSeparator,
-            TokenizerFactory.DiscoverNormalization(path),
-            TokenizerFactory.DiscoverAddedTokens(path),
-            TokenizerFactory.DiscoverTrailingSpaceToken(path)).TokenizePairs(["Hello"], ["hello"]).TokenIds[0];
-    }
+        => TokenizerFactory.CreatePairTokenizer(path, 64).TokenizePairs(["Hello"], ["hello"]).TokenIds[0];
 
     private static void InFolder((string Name, string Content)[] files, Action<string> use)
     {
