@@ -1,0 +1,10 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Version>1.0.0-preview</Version>
+    <AssemblyName>CommunityToolkit.DataRetrieval.Abstractions</AssemblyName>
+    <RootNamespace>CommunityToolkit.DataRetrieval</RootNamespace>
+    <Title>Data retrieval abstractions</Title>
+    <Description>Abstractions for composable retrieval pipelines in RAG applications: query and result processors, re-rankers and retrievers.</Description>
+    <PackageTags>RAG;retrieval;search;reranking</PackageTags>
+  </PropertyGroup>
+</Project>
