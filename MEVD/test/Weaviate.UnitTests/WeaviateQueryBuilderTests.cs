@@ -2,6 +2,7 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System;
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.VectorData;
@@ -46,6 +47,36 @@ public sealed class WeaviateQueryBuilderTests
             defaultEmbeddingGenerator: null);
 
     private readonly ReadOnlyMemory<float> _vector = new([31f, 32f, 33f, 34f]);
+
+    [Fact]
+    public void BuildSearchQueryScoreThresholdIsCultureInvariant()
+    {
+        var original = CultureInfo.CurrentCulture;
+        try
+        {
+            // Many cultures use a decimal comma, and some use U+2212 as the negative sign.
+            var culture = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+            culture.NumberFormat.NumberDecimalSeparator = ",";
+            culture.NumberFormat.NegativeSign = "\u2212";
+            CultureInfo.CurrentCulture = culture;
+
+            var query = WeaviateQueryBuilder.BuildSearchQuery(
+                this._vector,
+                CollectionName,
+                VectorPropertyName,
+                s_jsonSerializerOptions,
+                top: 3,
+                new VectorSearchOptions<DummyType> { ScoreThreshold = -0.5 },
+                this._model,
+                hasNamedVectors: true);
+
+            Assert.Contains("distance: -0.5", query);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = original;
+        }
+    }
 
     [Theory]
     [InlineData(true)]
