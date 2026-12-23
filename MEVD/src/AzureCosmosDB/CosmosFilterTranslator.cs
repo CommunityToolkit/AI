@@ -102,20 +102,20 @@ internal class CosmosFilterTranslator : FilterTranslatorBase
                 this._sql.Append(v);
                 return;
             case short v:
-                this._sql.Append(v);
+                this._sql.Append(v.ToString(CultureInfo.InvariantCulture));
                 return;
             case int v:
-                this._sql.Append(v);
+                this._sql.Append(v.ToString(CultureInfo.InvariantCulture));
                 return;
             case long v:
-                this._sql.Append(v);
+                this._sql.Append(v.ToString(CultureInfo.InvariantCulture));
                 return;
 
             case float v:
-                this._sql.Append(v);
+                this._sql.Append(v.ToString(CultureInfo.InvariantCulture));
                 return;
             case double v:
-                this._sql.Append(v);
+                this._sql.Append(v.ToString(CultureInfo.InvariantCulture));
                 return;
 
             case string v:

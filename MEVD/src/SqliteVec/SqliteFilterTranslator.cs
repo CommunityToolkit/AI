@@ -5,6 +5,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.Linq;
 using System.Linq.Expressions;
 using System.Text;
@@ -137,23 +138,23 @@ internal sealed class SqliteFilterTranslator : FilterTranslatorBase
                 _sql.Append(b);
                 return;
             case short s:
-                _sql.Append(s);
+                _sql.Append(s.ToString(CultureInfo.InvariantCulture));
                 return;
             case int i:
-                _sql.Append(i);
+                _sql.Append(i.ToString(CultureInfo.InvariantCulture));
                 return;
             case long l:
-                _sql.Append(l);
+                _sql.Append(l.ToString(CultureInfo.InvariantCulture));
                 return;
 
             case float f:
-                _sql.Append(f);
+                _sql.Append(f.ToString(CultureInfo.InvariantCulture));
                 return;
             case double d:
-                _sql.Append(d);
+                _sql.Append(d.ToString(CultureInfo.InvariantCulture));
                 return;
             case decimal d:
-                _sql.Append(d);
+                _sql.Append(d.ToString(CultureInfo.InvariantCulture));
                 return;
 
             case string untrustedInput:
