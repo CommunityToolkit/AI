@@ -2,6 +2,7 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System.Collections;
+using System.Globalization;
 using System.Linq.Expressions;
 using System.Text;
 using Microsoft.Extensions.VectorData.ProviderServices;
@@ -103,6 +104,8 @@ internal class RedisFilterTranslator : FilterTranslatorBase
                     return true;
                 }
 
+                var literal = Convert.ToString(constantValue, CultureInfo.InvariantCulture);
+
                 // Redis field names cannot be escaped in all contexts; storage names are validated during model building.
                 // https://redis.io/docs/latest/develop/interact/search-and-query/query/exact-match
                 _filter.Append('@').Append(property.StorageName);
@@ -110,18 +113,18 @@ internal class RedisFilterTranslator : FilterTranslatorBase
                 _filter.Append(
                     binary.NodeType switch
                     {
-                        ExpressionType.Equal when constantValue is byte or short or int or long or float or double => $" == {constantValue}",
+                        ExpressionType.Equal when constantValue is byte or short or int or long or float or double => $" == {literal}",
                         ExpressionType.Equal when constantValue is string stringValue
                             => $$""":{"{{SanitizeStringConstant(stringValue)}}"}""",
                         ExpressionType.Equal when constantValue is null => throw new NotSupportedException("Null value type not supported"), // TODO
 
-                        ExpressionType.NotEqual when constantValue is int or long or float or double => $" != {constantValue}",
+                        ExpressionType.NotEqual when constantValue is int or long or float or double => $" != {literal}",
                         ExpressionType.NotEqual => throw new InvalidOperationException("Unreachable"), // Handled above
 
-                        ExpressionType.GreaterThan => $" > {constantValue}",
-                        ExpressionType.GreaterThanOrEqual => $" >= {constantValue}",
-                        ExpressionType.LessThan => $" < {constantValue}",
-                        ExpressionType.LessThanOrEqual => $" <= {constantValue}",
+                        ExpressionType.GreaterThan => $" > {literal}",
+                        ExpressionType.GreaterThanOrEqual => $" >= {literal}",
+                        ExpressionType.LessThan => $" < {literal}",
+                        ExpressionType.LessThanOrEqual => $" <= {literal}",
 
                         _ => throw new InvalidOperationException("Unsupported equality/comparison")
                     });

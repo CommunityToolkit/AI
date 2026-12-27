@@ -3,6 +3,7 @@
 
 using System;
 using System.Diagnostics;
+using System.Globalization;
 using System.Linq;
 using System.Linq.Expressions;
 using System.Text;
@@ -137,23 +138,23 @@ internal abstract class SqlFilterTranslator : FilterTranslatorBase
                 this._sql.Append(b);
                 return;
             case short s:
-                this._sql.Append(s);
+                this._sql.Append(s.ToString(CultureInfo.InvariantCulture));
                 return;
             case int i:
-                this._sql.Append(i);
+                this._sql.Append(i.ToString(CultureInfo.InvariantCulture));
                 return;
             case long l:
-                this._sql.Append(l);
+                this._sql.Append(l.ToString(CultureInfo.InvariantCulture));
                 return;
 
             case float f:
-                this._sql.Append(f);
+                this._sql.Append(f.ToString(CultureInfo.InvariantCulture));
                 return;
             case double d:
-                this._sql.Append(d);
+                this._sql.Append(d.ToString(CultureInfo.InvariantCulture));
                 return;
             case decimal d:
-                this._sql.Append(d);
+                this._sql.Append(d.ToString(CultureInfo.InvariantCulture));
                 return;
 
             case string untrustedInput:

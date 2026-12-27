@@ -2,6 +2,7 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System.Collections;
+using System.Globalization;
 using System.Linq.Expressions;
 using System.Text;
 using Microsoft.Extensions.VectorData.ProviderServices;
@@ -89,20 +90,20 @@ internal class AzureAISearchFilterTranslator : FilterTranslatorBase
                 _filter.Append(b);
                 return;
             case short s:
-                _filter.Append(s);
+                _filter.Append(s.ToString(CultureInfo.InvariantCulture));
                 return;
             case int i:
-                _filter.Append(i);
+                _filter.Append(i.ToString(CultureInfo.InvariantCulture));
                 return;
             case long l:
-                _filter.Append(l);
+                _filter.Append(l.ToString(CultureInfo.InvariantCulture));
                 return;
 
             case float f:
-                _filter.Append(f);
+                _filter.Append(f.ToString(CultureInfo.InvariantCulture));
                 return;
             case double d:
-                _filter.Append(d);
+                _filter.Append(d.ToString(CultureInfo.InvariantCulture));
                 return;
 
             case string untrustedInput:
