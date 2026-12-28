@@ -49,6 +49,16 @@ requirements and complete examples. These explicitly experimental preview
 packages include .NET Standard 2.0 and .NET 10 assets; the component guide
 explains `CTDE0001` opt-in and other experimental diagnostics.
 
+## Data retrieval
+
+The [data retrieval packages](DataRetrieval/README.md) build retrieval pipelines for RAG
+applications over `Microsoft.Extensions.VectorData` collections: query expansion, hybrid search with
+an optional filter, re-ranking with a chat model or a local ONNX cross-encoder, fusion of several
+searches and a limit of chunks per source. They incubate the abstractions proposed for
+`Microsoft.Extensions.DataRetrieval` in [dotnet/extensions#7507](https://github.com/dotnet/extensions/issues/7507)
+until those have a home in dotnet/extensions; the guide lists which types should move there. These
+explicitly experimental preview packages include .NET Standard 2.0 and .NET 10 assets.
+
 ## Framework support
 
 Packages no longer ship dedicated .NET 8 assets. Most remain compatible

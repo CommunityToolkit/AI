@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Version>1.0.0-preview</Version>
+    <AssemblyName>CommunityToolkit.DataRetrieval.OnnxReranker</AssemblyName>
+    <RootNamespace>$(AssemblyName)</RootNamespace>
+    <Title>ONNX cross-encoder re-ranking for retrieval pipelines</Title>
+    <Description>A local ONNX Runtime cross-encoder re-ranker implementing IReranker, for passage re-ranking without calls to an LLM or a hosted service.</Description>
+    <PackageTags>RAG;retrieval;reranking;ONNX;cross-encoder</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Abstractions/Abstractions.csproj" />
+    <PackageReference Include="Microsoft.ML.OnnxRuntime.Managed" />
+    <PackageReference Include="Microsoft.ML.Tokenizers" />
+    <PackageReference Include="System.Numerics.Tensors" />
+    <InternalsVisibleTo Include="$(AssemblyName).UnitTests" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,26 @@
+<Project>
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
+  <PropertyGroup>
+    <DataRetrievalBuild>true</DataRetrievalBuild>
+    <TargetFrameworks>net10.0;netstandard2.0</TargetFrameworks>
+    <IsPackable>true</IsPackable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!-- The packages of this area use each other's experimental APIs. -->
+    <NoWarn>$(NoWarn);CTDR0001</NoWarn>
+    <InjectCallerAttributesOnLegacy>true</InjectCallerAttributesOnLegacy>
+    <InjectTrimAttributesOnLegacy>true</InjectTrimAttributesOnLegacy>
+    <InjectDiagnosticAttributesOnLegacy>true</InjectDiagnosticAttributesOnLegacy>
+    <InjectIsExternalInitOnLegacy>true</InjectIsExternalInitOnLegacy>
+    <InjectRequiredMemberAttributesOnLegacy>true</InjectRequiredMemberAttributesOnLegacy>
+    <InjectExperimentalAttributeOnLegacy>true</InjectExperimentalAttributeOnLegacy>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(MSBuildThisFileDirectory)../../Shared/Throw/Throw.cs" LinkBase="Shared" />
+    <Compile Include="$(MSBuildThisFileDirectory)Shared/Throw.IfNullOrEmpty.cs" LinkBase="Shared" />
+    <Compile Include="$(MSBuildThisFileDirectory)Shared/UnconditionalSuppressMessageAttribute.cs" LinkBase="Shared" Condition="'$(TargetFrameworkIdentifier)' != '.NETCoreApp'" />
+    <AssemblyAttribute Include="System.Diagnostics.CodeAnalysis.ExperimentalAttribute">
+      <_Parameter1>CTDR0001</_Parameter1>
+      <UrlFormat>https://github.com/CommunityToolkit/AI/blob/main/DataRetrieval/README.md#experimental-api-diagnostics</UrlFormat>
+    </AssemblyAttribute>
+  </ItemGroup>
+</Project>
