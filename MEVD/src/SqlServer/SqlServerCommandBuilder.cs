@@ -475,20 +475,23 @@ internal static class SqlServerCommandBuilder
 
         StringBuilder sb = new(200);
 
+        // The distance is the only column of 's', so s.[distance] can't clash with a property, whatever its storage name is.
+        // With CROSS APPLY, WHERE and ORDER BY use the distance without repeating VECTOR_DISTANCE().
         sb.Append("SELECT ");
-        sb.AppendIdentifiers(model.Properties, includeVectors: options.IncludeVectors);
+        sb.AppendIdentifiers(model.Properties, prefix: "t.", includeVectors: options.IncludeVectors);
         sb.AppendLine(",");
-        sb.Append("VECTOR_DISTANCE('").Append(distanceMetric).Append("', ").AppendIdentifier(vectorProperty.StorageName)
-            .Append(", CAST(@vector AS VECTOR(").Append(vector.Length).AppendLine("))) AS [score]");
+        sb.AppendLine("s.[distance] AS [score]");
         sb.Append("FROM ");
         sb.AppendTableName(schema, tableName);
-        sb.AppendLine();
+        sb.AppendLine(" AS t");
+        sb.Append("CROSS APPLY (SELECT VECTOR_DISTANCE('").Append(distanceMetric).Append("', t.").AppendIdentifier(vectorProperty.StorageName)
+            .Append(", CAST(@vector AS VECTOR(").Append(vector.Length).AppendLine("))) AS [distance]) AS s");
 
         if (options.Filter is not null)
         {
             int startParamIndex = command.Parameters.Count;
 
-            SqlServerFilterTranslator translator = new(model, options.Filter, sb, startParamIndex: startParamIndex);
+            SqlServerFilterTranslator translator = new(model, options.Filter, sb, startParamIndex: startParamIndex, tableAlias: "t");
             translator.Translate(appendWhere: true);
             List<object> parameters = translator.ParameterValues;
 
@@ -500,20 +503,15 @@ internal static class SqlServerCommandBuilder
             sb.AppendLine();
         }
 
-        // If score threshold is specified, wrap in a subquery to filter on the pre-calculated score
-        // This avoids calculating VECTOR_DISTANCE() twice.
         if (options.ScoreThreshold is not null)
         {
             // For SQL Server, all distance metrics return a distance (lower = more similar), so we filter with <=.
             command.Parameters.AddWithValue("@scoreThreshold", options.ScoreThreshold!.Value);
-
-            var innerQuery = sb.ToString();
-            sb.Clear();
-            sb.Append("SELECT * FROM (").Append(innerQuery).AppendLine(") AS [inner]");
-            sb.AppendLine("WHERE [score] <= @scoreThreshold");
+            sb.Append(options.Filter is not null ? "AND " : "WHERE ");
+            sb.AppendLine("s.[distance] <= @scoreThreshold");
         }
 
-        sb.AppendFormat("ORDER BY [score] {0}", sorting);
+        sb.AppendFormat("ORDER BY s.[distance] {0}", sorting);
         sb.AppendLine();
         // Negative Skip and Top values are rejected by the VectorSearchOptions property setters.
         // 0 is a legal value for OFFSET.
@@ -544,10 +542,23 @@ internal static class SqlServerCommandBuilder
 
         // When skip > 0, we need a subquery since TOP and OFFSET/FETCH can't coexist in the same SELECT.
         bool needsSubquery = options.Skip > 0;
+        int columnCount = 0;
 
         if (needsSubquery)
         {
-            sb.Append("SELECT * FROM (");
+            // The columns of a subquery need distinct names, and the distance could clash with a property.
+            // So the properties are numbered inside ([c0], [c1]...) and get their storage names back here.
+            sb.Append("SELECT ");
+            foreach (var property in model.Properties)
+            {
+                if (options.IncludeVectors || property is not VectorPropertyModel)
+                {
+                    sb.Append("[inner].[c").Append(columnCount++).Append("] AS ").AppendIdentifier(property.StorageName).Append(',');
+                }
+            }
+            sb.AppendLine();
+            sb.AppendLine("[inner].[distance] AS [score]");
+            sb.Append("FROM (");
         }
 
         // VECTOR_SEARCH returns all columns from the table plus a 'distance' column.
@@ -587,14 +598,18 @@ internal static class SqlServerCommandBuilder
             sb.AppendLine("s.[distance] <= @scoreThreshold");
         }
 
-        sb.AppendFormat("ORDER BY [score] {0}", sorting);
+        sb.AppendFormat("ORDER BY s.[distance] {0}", sorting);
 
         if (needsSubquery)
         {
             sb.AppendLine();
-            sb.Append(") AS [inner]");
-            sb.AppendLine();
-            sb.AppendFormat("ORDER BY [score] {0}", sorting);
+            sb.Append(") AS [inner](");
+            for (int i = 0; i < columnCount; i++)
+            {
+                sb.Append("[c").Append(i).Append("],");
+            }
+            sb.AppendLine("[distance])");
+            sb.AppendFormat("ORDER BY [inner].[distance] {0}", sorting);
             sb.AppendLine();
             sb.AppendFormat("OFFSET {0} ROWS FETCH NEXT {1} ROWS ONLY;", options.Skip, top);
         }

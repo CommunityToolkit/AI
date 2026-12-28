@@ -297,6 +297,112 @@ public class SqlServerCommandBuilderTests
     }
 
     [Fact]
+    public void SelectVector()
+    {
+        var model = BuildModel(
+            [
+                new VectorStoreKeyProperty("id", typeof(long)),
+                new VectorStoreDataProperty("Score", typeof(double)),
+                new VectorStoreVectorProperty("embedding", typeof(ReadOnlyMemory<float>), 3)
+                {
+                    DistanceFunction = DistanceFunction.CosineDistance
+                }
+            ]);
+
+        using SqlConnection connection = CreateConnection();
+
+        var options = new VectorSearchOptions<Dictionary<string, object?>> { IncludeVectors = true, Skip = 3 };
+        using SqlCommand command = SqlServerCommandBuilder.SelectVector(
+            connection, "schema", "table",
+            model.VectorProperties[0], model,
+            top: 5, options,
+            new SqlVector<float>(new float[] { 1f, 2f, 3f }));
+
+        Assert.Equal(
+        """
+        SELECT t.[id],t.[Score],t.[embedding],
+        s.[distance] AS [score]
+        FROM [schema].[table] AS t
+        CROSS APPLY (SELECT VECTOR_DISTANCE('COSINE', t.[embedding], CAST(@vector AS VECTOR(3))) AS [distance]) AS s
+        ORDER BY s.[distance] ASC
+        OFFSET 3 ROWS FETCH NEXT 5 ROWS ONLY;
+        """, command.CommandText, ignoreLineEndingDifferences: true);
+    }
+
+    [Fact]
+    public void SelectVector_WithScoreThreshold()
+    {
+        var model = BuildModel(
+            [
+                new VectorStoreKeyProperty("id", typeof(long)),
+                new VectorStoreDataProperty("Score", typeof(double)),
+                new VectorStoreVectorProperty("embedding", typeof(ReadOnlyMemory<float>), 3)
+                {
+                    DistanceFunction = DistanceFunction.CosineDistance
+                }
+            ]);
+
+        using SqlConnection connection = CreateConnection();
+
+        var options = new VectorSearchOptions<Dictionary<string, object?>> { ScoreThreshold = 0.5 };
+        using SqlCommand command = SqlServerCommandBuilder.SelectVector(
+            connection, "schema", "table",
+            model.VectorProperties[0], model,
+            top: 5, options,
+            new SqlVector<float>(new float[] { 1f, 2f, 3f }));
+
+        Assert.Equal(
+        """
+        SELECT t.[id],t.[Score],
+        s.[distance] AS [score]
+        FROM [schema].[table] AS t
+        CROSS APPLY (SELECT VECTOR_DISTANCE('COSINE', t.[embedding], CAST(@vector AS VECTOR(3))) AS [distance]) AS s
+        WHERE s.[distance] <= @scoreThreshold
+        ORDER BY s.[distance] ASC
+        OFFSET 0 ROWS FETCH NEXT 5 ROWS ONLY;
+        """, command.CommandText, ignoreLineEndingDifferences: true);
+    }
+
+    [Fact]
+    public void SelectVector_WithFilterAndScoreThreshold()
+    {
+        var model = BuildModel(
+            [
+                new VectorStoreKeyProperty("id", typeof(long)),
+                new VectorStoreDataProperty("name", typeof(string)),
+                new VectorStoreVectorProperty("embedding", typeof(ReadOnlyMemory<float>), 3)
+                {
+                    DistanceFunction = DistanceFunction.CosineDistance
+                }
+            ]);
+
+        using SqlConnection connection = CreateConnection();
+
+        var options = new VectorSearchOptions<Dictionary<string, object?>>
+        {
+            Filter = d => (string)d["name"]! == "test",
+            ScoreThreshold = 0.5
+        };
+        using SqlCommand command = SqlServerCommandBuilder.SelectVector(
+            connection, "schema", "table",
+            model.VectorProperties[0], model,
+            top: 5, options,
+            new SqlVector<float>(new float[] { 1f, 2f, 3f }));
+
+        Assert.Equal(
+        """
+        SELECT t.[id],t.[name],
+        s.[distance] AS [score]
+        FROM [schema].[table] AS t
+        CROSS APPLY (SELECT VECTOR_DISTANCE('COSINE', t.[embedding], CAST(@vector AS VECTOR(3))) AS [distance]) AS s
+        WHERE (t.[name] = 'test')
+        AND s.[distance] <= @scoreThreshold
+        ORDER BY s.[distance] ASC
+        OFFSET 0 ROWS FETCH NEXT 5 ROWS ONLY;
+        """, command.CommandText, ignoreLineEndingDifferences: true);
+    }
+
+    [Fact]
     public void SelectVector_WithDiskAnnIndex()
     {
         var model = BuildModel(
@@ -324,7 +430,7 @@ public class SqlServerCommandBuilderTests
         SELECT TOP(5) WITH APPROXIMATE t.[id],t.[name],t.[embedding],
         s.[distance] AS [score]
         FROM VECTOR_SEARCH(TABLE = [schema].[table] AS t, COLUMN = [embedding], SIMILAR_TO = @vector, METRIC = 'COSINE') AS s
-        ORDER BY [score] ASC
+        ORDER BY s.[distance] ASC
         """, command.CommandText, ignoreLineEndingDifferences: true);
     }
 
@@ -353,12 +459,51 @@ public class SqlServerCommandBuilderTests
 
         Assert.Equal(
         """
-        SELECT * FROM (SELECT TOP(8) WITH APPROXIMATE t.[id],t.[name],
+        SELECT [inner].[c0] AS [id],[inner].[c1] AS [name],
+        [inner].[distance] AS [score]
+        FROM (SELECT TOP(8) WITH APPROXIMATE t.[id],t.[name],
         s.[distance] AS [score]
         FROM VECTOR_SEARCH(TABLE = [schema].[table] AS t, COLUMN = [embedding], SIMILAR_TO = @vector, METRIC = 'COSINE') AS s
-        ORDER BY [score] ASC
-        ) AS [inner]
-        ORDER BY [score] ASC
+        ORDER BY s.[distance] ASC
+        ) AS [inner]([c0],[c1],[distance])
+        ORDER BY [inner].[distance] ASC
+        OFFSET 3 ROWS FETCH NEXT 5 ROWS ONLY;
+        """, command.CommandText, ignoreLineEndingDifferences: true);
+    }
+
+    [Fact]
+    public void SelectVector_WithDiskAnnIndex_WithSkipAndVectors()
+    {
+        var model = BuildModel(
+            [
+                new VectorStoreKeyProperty("id", typeof(long)),
+                new VectorStoreDataProperty("Score", typeof(double)),
+                new VectorStoreVectorProperty("embedding", typeof(ReadOnlyMemory<float>), 3)
+                {
+                    IndexKind = IndexKind.DiskAnn,
+                    DistanceFunction = DistanceFunction.CosineDistance
+                }
+            ]);
+
+        using SqlConnection connection = CreateConnection();
+
+        var options = new VectorSearchOptions<Dictionary<string, object?>> { IncludeVectors = true, Skip = 3 };
+        using SqlCommand command = SqlServerCommandBuilder.SelectVector(
+            connection, "schema", "table",
+            model.VectorProperties[0], model,
+            top: 5, options,
+            new SqlVector<float>(new float[] { 1f, 2f, 3f }));
+
+        Assert.Equal(
+        """
+        SELECT [inner].[c0] AS [id],[inner].[c1] AS [Score],[inner].[c2] AS [embedding],
+        [inner].[distance] AS [score]
+        FROM (SELECT TOP(8) WITH APPROXIMATE t.[id],t.[Score],t.[embedding],
+        s.[distance] AS [score]
+        FROM VECTOR_SEARCH(TABLE = [schema].[table] AS t, COLUMN = [embedding], SIMILAR_TO = @vector, METRIC = 'COSINE') AS s
+        ORDER BY s.[distance] ASC
+        ) AS [inner]([c0],[c1],[c2],[distance])
+        ORDER BY [inner].[distance] ASC
         OFFSET 3 ROWS FETCH NEXT 5 ROWS ONLY;
         """, command.CommandText, ignoreLineEndingDifferences: true);
     }
@@ -396,7 +541,7 @@ public class SqlServerCommandBuilderTests
         s.[distance] AS [score]
         FROM VECTOR_SEARCH(TABLE = [schema].[table] AS t, COLUMN = [embedding], SIMILAR_TO = @vector, METRIC = 'COSINE') AS s
         WHERE (t.[name] = 'test')
-        ORDER BY [score] ASC
+        ORDER BY s.[distance] ASC
         """, command.CommandText, ignoreLineEndingDifferences: true);
     }
 
@@ -433,7 +578,7 @@ public class SqlServerCommandBuilderTests
         s.[distance] AS [score]
         FROM VECTOR_SEARCH(TABLE = [schema].[table] AS t, COLUMN = [embedding], SIMILAR_TO = @vector, METRIC = 'COSINE') AS s
         WHERE s.[distance] <= @scoreThreshold
-        ORDER BY [score] ASC
+        ORDER BY s.[distance] ASC
         """, command.CommandText, ignoreLineEndingDifferences: true);
     }
 
@@ -472,7 +617,7 @@ public class SqlServerCommandBuilderTests
         FROM VECTOR_SEARCH(TABLE = [schema].[table] AS t, COLUMN = [embedding], SIMILAR_TO = @vector, METRIC = 'COSINE') AS s
         WHERE (t.[name] = 'test')
         AND s.[distance] <= @scoreThreshold
-        ORDER BY [score] ASC
+        ORDER BY s.[distance] ASC
         """, command.CommandText, ignoreLineEndingDifferences: true);
     }
 
