@@ -1,6 +1,7 @@
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
+using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DocumentExtraction;
@@ -9,7 +10,11 @@ using Microsoft.Extensions.Documents;
 namespace CommunityToolkit.DocumentExtraction.VisionLanguageModel;
 
 /// <summary>Extracts documents with a vision language model through a borrowed <see cref="IChatClient"/> that supports the supplied input format.</summary>
-/// <remarks>Structured mode fails explicitly when the model cannot satisfy its schema; it never falls back to free-form.</remarks>
+/// <remarks>
+/// Structured mode fails explicitly when the model cannot satisfy its schema; it never falls back to free-form.
+/// Use <see cref="VisionLanguageModelDocumentExtractionClientOptions.PageRendering"/> for models that only accept images, and
+/// <see cref="VisionLanguageModelDocumentExtractionClientOptions.ReplyDecoding"/> to turn free-form replies into document structure.
+/// </remarks>
 public sealed class VisionLanguageModelDocumentExtractionClient : DocumentExtractionClient
 {
     private const string ProviderName = "vision-llm";
@@ -59,14 +64,40 @@ public sealed class VisionLanguageModelDocumentExtractionClient : DocumentExtrac
     private readonly IChatClient _chatClient;
     private readonly string? _prompt;
     private readonly bool _useStructuredOutput;
+    private readonly ChatOptions? _chatOptions;
+    private readonly bool _throwOnIncompleteReply;
+    private readonly DocumentExtractionClient? _decoder;
+    private readonly string? _decodedMediaType;
+    private readonly Func<Stream, string, CancellationToken, IAsyncEnumerable<RenderedPage>>? _renderer;
+    private readonly HashSet<string>? _renderedMediaTypes;
 
     /// <summary>Creates an adapter without taking ownership of the chat client.</summary>
+    /// <exception cref="ArgumentException"><paramref name="options"/> combines structured output with reply decoding.</exception>
     public VisionLanguageModelDocumentExtractionClient(IChatClient chatClient, VisionLanguageModelDocumentExtractionClientOptions? options = null)
     {
         Throw.IfNull(chatClient);
         _chatClient = chatClient;
         _prompt = options?.Prompt;
         _useStructuredOutput = options?.UseStructuredOutput ?? false;
+        _chatOptions = options?.ChatOptions?.Clone();
+        _throwOnIncompleteReply = options?.ThrowOnIncompleteReply ?? true;
+        if (options?.ReplyDecoding is { } decoding)
+        {
+            if (_useStructuredOutput)
+            {
+                throw new ArgumentException(
+                    "ReplyDecoding decodes free-form replies and cannot be combined with UseStructuredOutput.", nameof(options));
+            }
+
+            _decoder = decoding.Decoder;
+            _decodedMediaType = decoding.MediaType;
+        }
+
+        if (options?.PageRendering is { } rendering)
+        {
+            _renderer = rendering.Renderer;
+            _renderedMediaTypes = new HashSet<string>(rendering.MediaTypes, StringComparer.OrdinalIgnoreCase);
+        }
     }
 
     /// <inheritdoc/>
@@ -77,30 +108,112 @@ public sealed class VisionLanguageModelDocumentExtractionClient : DocumentExtrac
         ProviderAdapterHelpers.ValidateInput(document, identifier, mediaType);
         DocumentExtractionOptions request = ProviderAdapterHelpers.NormalizeOptions(options);
         ProviderAdapterHelpers.RejectUnsupportedProperties(request, nameof(VisionLanguageModelDocumentExtractionClient));
-        bool isPdf = string.Equals(mediaType, "application/pdf", StringComparison.OrdinalIgnoreCase);
-        if (!isPdf && !mediaType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
+        if (_renderer is not null && _renderedMediaTypes!.Contains(mediaType))
         {
-            throw new NotSupportedException("Vision extraction supports image/* and application/pdf inputs.");
+            return await ExtractRenderedAsync(document, identifier, mediaType, request, cancellationToken).ConfigureAwait(false);
         }
 
+        EnsureSupported(mediaType);
         using var buffer = new MemoryStream();
         await document.CopyToAsync(buffer, 81920, cancellationToken).ConfigureAwait(false);
-        byte[] bytes = buffer.ToArray();
+        return await ExtractImageAsync(new DataContent(buffer.ToArray(), mediaType), identifier, null, null, request, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private async Task<ExtractionDocument> ExtractRenderedAsync(
+        Stream document, string identifier, string mediaType, DocumentExtractionOptions request, CancellationToken cancellationToken)
+    {
         var output = new ExtractionDocument(identifier);
-        var chatOptions = new ChatOptions
+        var responses = new List<ChatResponse>();
+        var content = new List<string>();
+        int ordinal = 0;
+        await foreach (RenderedPage rendered in _renderer!(document, mediaType, cancellationToken)
+            .WithCancellation(cancellationToken).ConfigureAwait(false))
         {
-            ModelId = request.ExtractorName,
-            ResponseFormat = _useStructuredOutput ? ChatResponseFormat.ForJsonSchema(s_schema) : null,
-        };
+            ordinal++;
+            if (rendered is null)
+            {
+                throw new InvalidOperationException($"The page renderer returned a null page for '{identifier}'.");
+            }
+
+            string location = $"page {rendered.Page.PageNumber ?? ordinal}";
+            if (!rendered.Image.MediaType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException(
+                    $"The page renderer returned '{rendered.Image.MediaType}' for '{identifier}' {location}; rendered pages must be image/* content.");
+            }
+
+            if (!output.SourcePages.Contains(rendered.Page))
+            {
+                output.SourcePages.Add(rendered.Page);
+            }
+
+            ExtractionDocument page = await ExtractImageAsync(rendered.Image, identifier, rendered.Page, location, request, cancellationToken)
+                .ConfigureAwait(false);
+            responses.Add((ChatResponse)page.RawRepresentation!);
+            foreach (ExtractionDocumentSourcePage sourcePage in page.SourcePages)
+            {
+                if (!output.SourcePages.Contains(sourcePage))
+                {
+                    output.SourcePages.Add(sourcePage);
+                }
+            }
+
+            output.Sections.AddRange(page.Sections);
+            if (page.Content is TextContent { Text: { } text })
+            {
+                content.Add(text);
+            }
+        }
+
+        if (content.Count > 0)
+        {
+            output.Content = new TextContent(string.Join("\n\n", content));
+        }
+
+        output.RawRepresentation = responses;
+        return output;
+    }
+
+    private async Task<ExtractionDocument> ExtractImageAsync(
+        DataContent image, string identifier, ExtractionDocumentSourcePage? renderedPage, string? location,
+        DocumentExtractionOptions request, CancellationToken cancellationToken)
+    {
+        bool isPdf = string.Equals(image.MediaType, "application/pdf", StringComparison.OrdinalIgnoreCase);
+        var output = new ExtractionDocument(identifier);
+        ChatOptions chatOptions = _chatOptions?.Clone() ?? new ChatOptions();
+        if (request.ExtractorName is not null)
+        {
+            chatOptions.ModelId = request.ExtractorName;
+        }
+
+        if (_useStructuredOutput)
+        {
+            chatOptions.ResponseFormat = ChatResponseFormat.ForJsonSchema(s_schema);
+        }
+
         string instruction = _prompt ?? (_useStructuredOutput ? StructuredPrompt : DefaultPrompt);
-        var message = new ChatMessage(ChatRole.User, [new TextContent(instruction), new DataContent(bytes, mediaType)]);
+        var message = new ChatMessage(ChatRole.User, instruction.Length == 0 ? [image] : [new TextContent(instruction), image]);
         ChatResponse response = await _chatClient.GetResponseAsync([message], chatOptions, cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
+        if ((_useStructuredOutput || _throwOnIncompleteReply) &&
+            response.FinishReason is { } finishReason && finishReason != ChatFinishReason.Stop)
+        {
+            throw new InvalidDataException(
+                $"'{identifier}'{(location is null ? "" : $" {location}")}: the model stopped with finish reason '{finishReason}', so the reply is incomplete." +
+                (finishReason == ChatFinishReason.Length ? " Increase ChatOptions.MaxOutputTokens." : ""));
+        }
+
         output.RawRepresentation = response;
         string framePrefix = $"{output.Identifier}:{ProviderName}:response:0";
         if (!_useStructuredOutput)
         {
             var reference = CreateFrame(null, isPdf ? "document" : "image");
+            if (_decoder is not null && !string.IsNullOrWhiteSpace(response.Text))
+            {
+                return await DecodeAsync(response, identifier, reference, cancellationToken).ConfigureAwait(false);
+            }
+
             var section = new ExtractionDocumentSection();
             section.Sources.Add(reference);
             output.Sections.Add(section);
@@ -186,9 +299,88 @@ public sealed class VisionLanguageModelDocumentExtractionClient : DocumentExtrac
 
         ExtractionDocumentSourceReference CreateFrame(int? number, string name)
         {
-            var page = new ExtractionDocumentSourcePage($"{framePrefix}:{name}", number);
-            output.SourcePages.Add(page);
+            ExtractionDocumentSourcePage page;
+            if (renderedPage is not null)
+            {
+                page = renderedPage;
+                if (!output.SourcePages.Contains(page))
+                {
+                    output.SourcePages.Add(page);
+                }
+            }
+            else
+            {
+                page = new ExtractionDocumentSourcePage($"{framePrefix}:{name}", number);
+                output.SourcePages.Add(page);
+            }
+
             return new ExtractionDocumentSourceReference(page, rawRepresentation: response.RawRepresentation ?? response);
+        }
+    }
+
+    private async Task<ExtractionDocument> DecodeAsync(
+        ChatResponse response, string identifier, ExtractionDocumentSourceReference reference, CancellationToken cancellationToken)
+    {
+        using var reply = new MemoryStream(Encoding.UTF8.GetBytes(response.Text));
+        ExtractionDocument decoded = await _decoder!.ExtractAsync(reply, identifier, _decodedMediaType!, cancellationToken: cancellationToken)
+            .ConfigureAwait(false) ?? throw new InvalidOperationException("The reply decoder returned no document.");
+        cancellationToken.ThrowIfCancellationRequested();
+
+        // The decoder's pages describe the reply text, not the input; its references stay reachable after the input's page.
+        decoded.SourcePages.Clear();
+        decoded.SourcePages.Add(reference.Page);
+        foreach (ExtractionDocumentSection section in decoded.Sections)
+        {
+            AttributeToPage(section, reference);
+        }
+
+        decoded.RawRepresentation = response;
+        return decoded;
+    }
+
+    private static void AttributeToPage(ExtractionDocumentElement element, ExtractionDocumentSourceReference reference)
+    {
+        PrependSource(element.Sources, reference);
+        switch (element)
+        {
+            case ExtractionDocumentSection section:
+                foreach (ExtractionDocumentElement child in section.Elements)
+                {
+                    AttributeToPage(child, reference);
+                }
+
+                break;
+            case ExtractionDocumentTableElement table:
+                foreach (ExtractionDocumentTableCell? cell in table.Cells)
+                {
+                    if (cell is not null)
+                    {
+                        PrependSource(cell.Sources, reference);
+                        if (cell.Content is { } content)
+                        {
+                            AttributeToPage(content, reference);
+                        }
+                    }
+                }
+
+                break;
+        }
+    }
+
+    private static void PrependSource(List<ExtractionDocumentSourceReference> sources, ExtractionDocumentSourceReference reference)
+    {
+        if (!sources.Contains(reference))
+        {
+            sources.Insert(0, reference);
+        }
+    }
+
+    private static void EnsureSupported(string mediaType)
+    {
+        if (!string.Equals(mediaType, "application/pdf", StringComparison.OrdinalIgnoreCase) &&
+            !mediaType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new NotSupportedException("Vision extraction supports image/* and application/pdf inputs.");
         }
     }
 
