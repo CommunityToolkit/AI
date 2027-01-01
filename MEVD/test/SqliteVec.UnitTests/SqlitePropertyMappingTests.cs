@@ -94,4 +94,35 @@ public sealed class SqlitePropertyMappingTests
             Assert.False(columns[1].IsNullable);
         }
     }
+
+    [Theory]
+    [InlineData(null, "cosine")]
+    [InlineData(DistanceFunction.CosineDistance, "cosine")]
+    [InlineData(DistanceFunction.CosineSimilarity, "cosine")]
+    [InlineData(DistanceFunction.ManhattanDistance, "l1")]
+    [InlineData(DistanceFunction.EuclideanDistance, "l2")]
+    public void GetColumnsMapsDistanceFunction(string? distanceFunction, string expectedMetric)
+    {
+        // Act
+        var columns = SqlitePropertyMapping.GetColumns([VectorProperty(distanceFunction)], data: false);
+
+        // Assert
+        Assert.Equal(expectedMetric, Assert.Single(columns).Configuration!["distance_metric"]);
+    }
+
+    [Theory]
+    [InlineData(DistanceFunction.DotProductSimilarity)]
+    [InlineData(DistanceFunction.NegativeDotProductSimilarity)]
+    [InlineData(DistanceFunction.EuclideanSquaredDistance)]
+    [InlineData(DistanceFunction.HammingDistance)]
+    public void GetColumnsThrowsForUnsupportedDistanceFunction(string distanceFunction)
+        => Assert.Throws<NotSupportedException>(() => SqlitePropertyMapping.GetColumns([VectorProperty(distanceFunction)], data: false));
+
+    private static VectorPropertyModel VectorProperty(string? distanceFunction)
+        => new("Vector", typeof(ReadOnlyMemory<float>))
+        {
+            Dimensions = 4,
+            DistanceFunction = distanceFunction,
+            StorageName = "Vector"
+        };
 }

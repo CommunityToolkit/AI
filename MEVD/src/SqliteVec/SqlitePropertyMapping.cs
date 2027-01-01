@@ -129,7 +129,8 @@ internal static class SqlitePropertyMapping
     private static string GetDistanceMetric(VectorPropertyModel vectorProperty)
         => vectorProperty.DistanceFunction switch
         {
-            DistanceFunction.CosineDistance or null => "cosine",
+            // sqlite-vec has no cosine similarity metric: the search computes it from the cosine distance.
+            DistanceFunction.CosineDistance or DistanceFunction.CosineSimilarity or null => "cosine",
             DistanceFunction.ManhattanDistance => "l1",
             DistanceFunction.EuclideanDistance => "l2",
             _ => throw new NotSupportedException($"Distance function '{vectorProperty.DistanceFunction}' for {nameof(VectorStoreVectorProperty)} '{vectorProperty.ModelName}' is not supported by the SQLite connector.")

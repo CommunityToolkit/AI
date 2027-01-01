@@ -233,6 +233,7 @@ public class SqliteCollection<TKey, TRecord> : VectorStoreCollection<TKey, TReco
             conditions,
             extraWhereFilter,
             extraParameters,
+            vectorProperty,
             options,
             cancellationToken)
             .ConfigureAwait(false))
@@ -404,10 +405,15 @@ public class SqliteCollection<TKey, TRecord> : VectorStoreCollection<TKey, TReco
         List<SqliteWhereCondition> conditions,
         string? extraWhereFilter,
         Dictionary<string, object>? extraParameters,
+        VectorPropertyModel vectorProperty,
         VectorSearchOptions<TRecord> searchOptions,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         const string OperationName = "VectorizedSearch";
+
+        // sqlite-vec returns the cosine distance, and the cosine similarity is 1 - distance. The lowest distance is the highest
+        // similarity, so the order is the same, and a similarity of at least x is a distance of at most 1 - x.
+        var isCosineSimilarity = vectorProperty.DistanceFunction == DistanceFunction.CosineSimilarity;
 
         using var connection = await GetConnectionAsync(cancellationToken).ConfigureAwait(false);
         using var command = SqliteCommandBuilder.BuildSelectInnerJoinCommand<TRecord>(
@@ -420,7 +426,7 @@ public class SqliteCollection<TKey, TRecord> : VectorStoreCollection<TKey, TReco
             includeDistance: true,
             extraWhereFilter: extraWhereFilter,
             extraParameters: extraParameters,
-            scoreThreshold: searchOptions.ScoreThreshold);
+            scoreThreshold: isCosineSimilarity ? 1 - searchOptions.ScoreThreshold : searchOptions.ScoreThreshold);
 
         using var reader = await connection.ExecuteWithErrorHandlingAsync(
             _collectionMetadata,
@@ -432,10 +438,11 @@ public class SqliteCollection<TKey, TRecord> : VectorStoreCollection<TKey, TReco
         {
             if (recordCounter >= searchOptions.Skip)
             {
-                var score = SqlitePropertyMapping.GetPropertyValue<double>(reader, SqliteCommandBuilder.DistancePropertyName);
+                // The cosine distance is NULL when one of the two vectors is all zeros: there is no score then.
+                var distance = SqlitePropertyMapping.GetPropertyValue<double?>(reader, SqliteCommandBuilder.DistancePropertyName);
                 var record = _mapper.MapFromStorageToDataModel(reader, searchOptions.IncludeVectors);
 
-                yield return new VectorSearchResult<TRecord>(record, score);
+                yield return new VectorSearchResult<TRecord>(record, isCosineSimilarity ? 1 - distance : distance);
             }
         }
     }
