@@ -3,6 +3,7 @@
 
 using System.Data.Common;
 using System.Diagnostics;
+using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
 using Microsoft.Extensions.VectorData;
 using Microsoft.Extensions.VectorData.ProviderServices;
@@ -14,9 +15,22 @@ namespace CommunityToolkit.VectorData.SqliteVec;
 /// </summary>
 internal static class SqlitePropertyMapping
 {
-    public static byte[] MapVectorForStorageModel(ReadOnlyMemory<float> memory)
+    /// <exception cref="ArgumentException">The distance function is cosine, and the vector has no cosine distance.</exception>
+    public static byte[] MapVectorForStorageModel(ReadOnlyMemory<float> memory, VectorPropertyModel vectorProperty)
     {
         ReadOnlySpan<float> floatSpan = memory.Span;
+
+        if (vectorProperty.DistanceFunction is null or DistanceFunction.CosineDistance or DistanceFunction.CosineSimilarity)
+        {
+            // sqlite-vec stores a vector that is all zeros or has a NaN, and then the search can miss closer records:
+            // https://github.com/asg017/sqlite-vec/issues/391
+            var magnitude = TensorPrimitives.Norm(floatSpan);
+            if (magnitude is not (> 0 and < float.PositiveInfinity))
+            {
+                throw new ArgumentException($"The vector for property '{vectorProperty.ModelName}' has a magnitude of {magnitude}, so it has no cosine distance.");
+            }
+        }
+
         byte[] byteArray = new byte[floatSpan.Length * sizeof(float)];
         MemoryMarshal.AsBytes(floatSpan).CopyTo(byteArray);
 
@@ -129,7 +143,8 @@ internal static class SqlitePropertyMapping
     private static string GetDistanceMetric(VectorPropertyModel vectorProperty)
         => vectorProperty.DistanceFunction switch
         {
-            DistanceFunction.CosineDistance or null => "cosine",
+            // sqlite-vec has no cosine similarity metric: the search computes it from the cosine distance.
+            DistanceFunction.CosineDistance or DistanceFunction.CosineSimilarity or null => "cosine",
             DistanceFunction.ManhattanDistance => "l1",
             DistanceFunction.EuclideanDistance => "l2",
             _ => throw new NotSupportedException($"Distance function '{vectorProperty.DistanceFunction}' for {nameof(VectorStoreVectorProperty)} '{vectorProperty.ModelName}' is not supported by the SQLite connector.")

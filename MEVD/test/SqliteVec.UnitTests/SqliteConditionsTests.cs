@@ -26,6 +26,7 @@ public sealed class SqliteConditionsTests
     [InlineData(null, "\"Name\" = @Name0")]
     [InlineData("", "\"Name\" = @Name0")]
     [InlineData("TableName", "\"TableName\".\"Name\" = @Name0")]
+    [InlineData("Table\"Name", "\"Table\"\"Name\".\"Name\" = @Name0")]
     public void SqliteWhereEqualsConditionBuildsValidQuery(string? tableName, string expectedQuery)
     {
         // Arrange
@@ -52,6 +53,7 @@ public sealed class SqliteConditionsTests
     [InlineData(null, "\"Name\" IN (@Name0, @Name1)")]
     [InlineData("", "\"Name\" IN (@Name0, @Name1)")]
     [InlineData("TableName", "\"TableName\".\"Name\" IN (@Name0, @Name1)")]
+    [InlineData("Table\"Name", "\"Table\"\"Name\".\"Name\" IN (@Name0, @Name1)")]
     public void SqliteWhereInConditionBuildsValidQuery(string? tableName, string expectedQuery)
     {
         // Arrange
@@ -78,6 +80,7 @@ public sealed class SqliteConditionsTests
     [InlineData(null, "\"Name\" MATCH @Name0")]
     [InlineData("", "\"Name\" MATCH @Name0")]
     [InlineData("TableName", "\"TableName\".\"Name\" MATCH @Name0")]
+    [InlineData("Table\"Name", "\"Table\"\"Name\".\"Name\" MATCH @Name0")]
     public void SqliteWhereMatchConditionBuildsValidQuery(string? tableName, string expectedQuery)
     {
         // Arrange

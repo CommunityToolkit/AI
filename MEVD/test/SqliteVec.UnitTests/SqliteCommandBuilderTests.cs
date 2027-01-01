@@ -270,7 +270,7 @@ public sealed class SqliteCommandBuilderTests : IDisposable
         SqliteCommandBuilder.SetInsertParameterValues(command, properties, isRecordKeyDatabaseGenerated: false, record, recordIndex: 1, generatedEmbeddings);
 
         // Assert - The generated embedding at the record's batch index should be used instead of the value in the record's Embedding property.
-        Assert.Equal(SqlitePropertyMapping.MapVectorForStorageModel(embeddings), (byte[])command.Parameters["@Embedding"].Value!);
+        Assert.Equal(SqlitePropertyMapping.MapVectorForStorageModel(embeddings, vectorProperty), (byte[])command.Parameters["@Embedding"].Value!);
     }
 
     [Fact]
@@ -437,6 +437,21 @@ public sealed class SqliteCommandBuilderTests : IDisposable
 
         Assert.Equal("@Age2", command.Parameters[3].ParameterName);
         Assert.Equal(30, command.Parameters[3].Value);
+    }
+
+    [Theory]
+    [InlineData(new string[0], "distance")]
+    [InlineData(new[] { "Distance" }, "distance_1")]
+    [InlineData(new[] { "distance", "DISTANCE_1" }, "distance_2")]
+    public void GetDistanceColumnNameSkipsTheStorageNamesOfTheRecord(string[] dataStorageNames, string expectedName)
+    {
+        // Arrange
+        List<VectorStoreProperty> properties = [new VectorStoreKeyProperty("Id", typeof(string))];
+        properties.AddRange(dataStorageNames.Select(name => new VectorStoreDataProperty(name, typeof(double))));
+        properties.Add(new VectorStoreVectorProperty("Embedding", typeof(ReadOnlyMemory<float>), 3));
+
+        // Act & Assert
+        Assert.Equal(expectedName, SqliteCommandBuilder.GetDistanceColumnName(BuildModel(properties)));
     }
 
     [Fact]

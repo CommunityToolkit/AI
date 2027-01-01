@@ -206,7 +206,7 @@ public class SqliteCollection<TKey, TRecord> : VectorStoreCollection<TKey, TReco
                 : throw new InvalidOperationException(VectorDataStrings.IncompatibleEmbeddingGeneratorWasConfiguredForInputType(typeof(TInput), vectorProperty.EmbeddingGenerator.GetType()))
         };
 
-        var mappedArray = SqlitePropertyMapping.MapVectorForStorageModel(vector);
+        var mappedArray = SqlitePropertyMapping.MapVectorForStorageModel(vector, vectorProperty);
 
         // Simulating skip/offset logic locally, since OFFSET can work only with LIMIT in combination
         // and LIMIT is not supported in vector search extension, instead of LIMIT - "k" parameter is used.
@@ -214,8 +214,8 @@ public class SqliteCollection<TKey, TRecord> : VectorStoreCollection<TKey, TReco
 
         var conditions = new List<SqliteWhereCondition>()
         {
-            new SqliteWhereMatchCondition(vectorProperty.StorageName, mappedArray),
-            new SqliteWhereEqualsCondition(LimitPropertyName, limit)
+            new SqliteWhereMatchCondition(vectorProperty.StorageName, mappedArray) { TableName = _vectorTableName },
+            new SqliteWhereEqualsCondition(LimitPropertyName, limit) { TableName = _vectorTableName }
         };
 
         string? extraWhereFilter = null;
@@ -233,6 +233,7 @@ public class SqliteCollection<TKey, TRecord> : VectorStoreCollection<TKey, TReco
             conditions,
             extraWhereFilter,
             extraParameters,
+            vectorProperty,
             options,
             cancellationToken)
             .ConfigureAwait(false))
@@ -404,10 +405,15 @@ public class SqliteCollection<TKey, TRecord> : VectorStoreCollection<TKey, TReco
         List<SqliteWhereCondition> conditions,
         string? extraWhereFilter,
         Dictionary<string, object>? extraParameters,
+        VectorPropertyModel vectorProperty,
         VectorSearchOptions<TRecord> searchOptions,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         const string OperationName = "VectorizedSearch";
+
+        // sqlite-vec returns the cosine distance, and the cosine similarity is 1 - distance. The lowest distance is the highest
+        // similarity, so the order is the same, and a similarity of at least x is a distance of at most 1 - x.
+        var isCosineSimilarity = vectorProperty.DistanceFunction == DistanceFunction.CosineSimilarity;
 
         using var connection = await GetConnectionAsync(cancellationToken).ConfigureAwait(false);
         using var command = SqliteCommandBuilder.BuildSelectInnerJoinCommand<TRecord>(
@@ -420,7 +426,7 @@ public class SqliteCollection<TKey, TRecord> : VectorStoreCollection<TKey, TReco
             includeDistance: true,
             extraWhereFilter: extraWhereFilter,
             extraParameters: extraParameters,
-            scoreThreshold: searchOptions.ScoreThreshold);
+            scoreThreshold: isCosineSimilarity ? 1 - searchOptions.ScoreThreshold : searchOptions.ScoreThreshold);
 
         using var reader = await connection.ExecuteWithErrorHandlingAsync(
             _collectionMetadata,
@@ -428,14 +434,17 @@ public class SqliteCollection<TKey, TRecord> : VectorStoreCollection<TKey, TReco
             () => command.ExecuteReaderAsync(cancellationToken),
             cancellationToken).ConfigureAwait(false);
 
+        var distanceColumnName = SqliteCommandBuilder.GetDistanceColumnName(_model);
+
         for (var recordCounter = 0; await reader.ReadAsync(cancellationToken).ConfigureAwait(false); recordCounter++)
         {
             if (recordCounter >= searchOptions.Skip)
             {
-                var score = SqlitePropertyMapping.GetPropertyValue<double>(reader, SqliteCommandBuilder.DistancePropertyName);
+                // The cosine distance is NULL for a stored vector of zeros, which earlier versions accepted: there is no score then.
+                var distance = SqlitePropertyMapping.GetPropertyValue<double?>(reader, distanceColumnName);
                 var record = _mapper.MapFromStorageToDataModel(reader, searchOptions.IncludeVectors);
 
-                yield return new VectorSearchResult<TRecord>(record, score);
+                yield return new VectorSearchResult<TRecord>(record, isCosineSimilarity ? 1 - distance : distance);
             }
         }
     }
@@ -581,6 +590,7 @@ public class SqliteCollection<TKey, TRecord> : VectorStoreCollection<TKey, TReco
 
         DbCommand? insertCommandReturning = null;
         DbCommand? insertCommandNonReturning = null;
+        List<TRecord>? recordsWithGeneratedKey = null;
 
         try
         {
@@ -630,6 +640,8 @@ public class SqliteCollection<TKey, TRecord> : VectorStoreCollection<TKey, TReco
                     // Write the database-generated key back into the record so the vector table insert below references the right row.
                     if (generatedKey is not null)
                     {
+                        (recordsWithGeneratedKey ??= []).Add(record);
+
                         if (keyProperty.Type == typeof(int))
                         {
                             keyProperty.SetValue(record, Convert.ToInt32(generatedKey));
@@ -649,45 +661,56 @@ public class SqliteCollection<TKey, TRecord> : VectorStoreCollection<TKey, TReco
                         cancellationToken).ConfigureAwait(false);
                 }
             }
+
+            // We've inserted the main data records, now insert the records into the vector virtual table as well.
+            if (_vectorPropertiesExist)
+            {
+                var keys = recordsList.Select(r => keyProperty.GetValueAsObject(r)!).ToList();
+
+                // Deleting vector records first since current version of vector search extension
+                // doesn't support Upsert operation, only Delete/Insert.
+                await DeleteVectorRowsAsync(connection, keys, transaction, cancellationToken).ConfigureAwait(false);
+
+                using var vectorInsertCommand = SqliteCommandBuilder.BuildInsertCommand(
+                    connection,
+                    _vectorTableName,
+                    _model,
+                    _vectorInsertProperties,
+                    isRecordKeyDatabaseGenerated: false);
+                vectorInsertCommand.Transaction = transaction;
+
+                for (int i = 0; i < recordsList.Count; i++)
+                {
+                    SqliteCommandBuilder.SetInsertParameterValues(
+                        vectorInsertCommand, _vectorInsertProperties, isRecordKeyDatabaseGenerated: false,
+                        recordsList[i], i, generatedEmbeddings);
+
+                    await connection.ExecuteWithErrorHandlingAsync(
+                        _collectionMetadata,
+                        "VectorInsert",
+                        () => vectorInsertCommand.ExecuteNonQueryAsync(cancellationToken),
+                        cancellationToken).ConfigureAwait(false);
+                }
+            }
+
+            transaction.Commit();
+        }
+        catch
+        {
+            // After the rollback SQLite can give the same keys to other records. A record that keeps its key would replace
+            // one of them the next time it is upserted.
+            foreach (var record in recordsWithGeneratedKey ?? [])
+            {
+                keyProperty.SetValueAsObject(record, keyProperty.Type == typeof(int) ? 0 : (object)0L);
+            }
+
+            throw;
         }
         finally
         {
             insertCommandReturning?.Dispose();
             insertCommandNonReturning?.Dispose();
         }
-
-        // We've inserted the main data records, now insert the records into the vector virtual table as well.
-        if (_vectorPropertiesExist)
-        {
-            var keys = recordsList.Select(r => keyProperty.GetValueAsObject(r)!).ToList();
-
-            // Deleting vector records first since current version of vector search extension
-            // doesn't support Upsert operation, only Delete/Insert.
-            await DeleteVectorRowsAsync(connection, keys, transaction, cancellationToken).ConfigureAwait(false);
-
-            using var vectorInsertCommand = SqliteCommandBuilder.BuildInsertCommand(
-                connection,
-                _vectorTableName,
-                _model,
-                _vectorInsertProperties,
-                isRecordKeyDatabaseGenerated: false);
-            vectorInsertCommand.Transaction = transaction;
-
-            for (int i = 0; i < recordsList.Count; i++)
-            {
-                SqliteCommandBuilder.SetInsertParameterValues(
-                    vectorInsertCommand, _vectorInsertProperties, isRecordKeyDatabaseGenerated: false,
-                    recordsList[i], i, generatedEmbeddings);
-
-                await connection.ExecuteWithErrorHandlingAsync(
-                    _collectionMetadata,
-                    "VectorInsert",
-                    () => vectorInsertCommand.ExecuteNonQueryAsync(cancellationToken),
-                    cancellationToken).ConfigureAwait(false);
-            }
-        }
-
-        transaction.Commit();
     }
 
     private async Task InternalDeleteBatchAsync(SqliteConnection connection, List<object> keys, CancellationToken cancellationToken)
