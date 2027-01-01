@@ -590,6 +590,7 @@ public class SqliteCollection<TKey, TRecord> : VectorStoreCollection<TKey, TReco
 
         DbCommand? insertCommandReturning = null;
         DbCommand? insertCommandNonReturning = null;
+        List<TRecord>? recordsWithGeneratedKey = null;
 
         try
         {
@@ -639,6 +640,8 @@ public class SqliteCollection<TKey, TRecord> : VectorStoreCollection<TKey, TReco
                     // Write the database-generated key back into the record so the vector table insert below references the right row.
                     if (generatedKey is not null)
                     {
+                        (recordsWithGeneratedKey ??= []).Add(record);
+
                         if (keyProperty.Type == typeof(int))
                         {
                             keyProperty.SetValue(record, Convert.ToInt32(generatedKey));
@@ -658,45 +661,56 @@ public class SqliteCollection<TKey, TRecord> : VectorStoreCollection<TKey, TReco
                         cancellationToken).ConfigureAwait(false);
                 }
             }
+
+            // We've inserted the main data records, now insert the records into the vector virtual table as well.
+            if (_vectorPropertiesExist)
+            {
+                var keys = recordsList.Select(r => keyProperty.GetValueAsObject(r)!).ToList();
+
+                // Deleting vector records first since current version of vector search extension
+                // doesn't support Upsert operation, only Delete/Insert.
+                await DeleteVectorRowsAsync(connection, keys, transaction, cancellationToken).ConfigureAwait(false);
+
+                using var vectorInsertCommand = SqliteCommandBuilder.BuildInsertCommand(
+                    connection,
+                    _vectorTableName,
+                    _model,
+                    _vectorInsertProperties,
+                    isRecordKeyDatabaseGenerated: false);
+                vectorInsertCommand.Transaction = transaction;
+
+                for (int i = 0; i < recordsList.Count; i++)
+                {
+                    SqliteCommandBuilder.SetInsertParameterValues(
+                        vectorInsertCommand, _vectorInsertProperties, isRecordKeyDatabaseGenerated: false,
+                        recordsList[i], i, generatedEmbeddings);
+
+                    await connection.ExecuteWithErrorHandlingAsync(
+                        _collectionMetadata,
+                        "VectorInsert",
+                        () => vectorInsertCommand.ExecuteNonQueryAsync(cancellationToken),
+                        cancellationToken).ConfigureAwait(false);
+                }
+            }
+
+            transaction.Commit();
+        }
+        catch
+        {
+            // After the rollback SQLite can give the same keys to other records. A record that keeps its key would replace
+            // one of them the next time it is upserted.
+            foreach (var record in recordsWithGeneratedKey ?? [])
+            {
+                keyProperty.SetValueAsObject(record, keyProperty.Type == typeof(int) ? 0 : (object)0L);
+            }
+
+            throw;
         }
         finally
         {
             insertCommandReturning?.Dispose();
             insertCommandNonReturning?.Dispose();
         }
-
-        // We've inserted the main data records, now insert the records into the vector virtual table as well.
-        if (_vectorPropertiesExist)
-        {
-            var keys = recordsList.Select(r => keyProperty.GetValueAsObject(r)!).ToList();
-
-            // Deleting vector records first since current version of vector search extension
-            // doesn't support Upsert operation, only Delete/Insert.
-            await DeleteVectorRowsAsync(connection, keys, transaction, cancellationToken).ConfigureAwait(false);
-
-            using var vectorInsertCommand = SqliteCommandBuilder.BuildInsertCommand(
-                connection,
-                _vectorTableName,
-                _model,
-                _vectorInsertProperties,
-                isRecordKeyDatabaseGenerated: false);
-            vectorInsertCommand.Transaction = transaction;
-
-            for (int i = 0; i < recordsList.Count; i++)
-            {
-                SqliteCommandBuilder.SetInsertParameterValues(
-                    vectorInsertCommand, _vectorInsertProperties, isRecordKeyDatabaseGenerated: false,
-                    recordsList[i], i, generatedEmbeddings);
-
-                await connection.ExecuteWithErrorHandlingAsync(
-                    _collectionMetadata,
-                    "VectorInsert",
-                    () => vectorInsertCommand.ExecuteNonQueryAsync(cancellationToken),
-                    cancellationToken).ConfigureAwait(false);
-            }
-        }
-
-        transaction.Commit();
     }
 
     private async Task InternalDeleteBatchAsync(SqliteConnection connection, List<object> keys, CancellationToken cancellationToken)
