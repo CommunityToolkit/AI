@@ -1,6 +1,7 @@
 ﻿// Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.VectorData;
 using SqliteVec.ConformanceTests.Support;
 using VectorData.ConformanceTests;
@@ -54,9 +55,35 @@ public class SqliteDistanceFunctionTests(SqliteDistanceFunctionTests.Fixture fix
     [Theory]
     [InlineData(DistanceFunction.CosineSimilarity)]
     [InlineData(DistanceFunction.CosineDistance)]
-    public async Task Cosine_has_no_score_for_a_vector_of_zeros(string distanceFunction)
+    public async Task Cosine_rejects_a_vector_of_zeros(string distanceFunction)
     {
-        using var collection = await this.CreateCollectionAsync(distanceFunction, [new([0, 0, 0, 0])]);
+        using var collection = await this.CreateCollectionAsync(distanceFunction, s_vectors);
+        var valid = new SearchRecord { Key = fixture.GenerateNextKey<int>(), Int = 4, Vector = s_searchVector };
+        var zeros = new SearchRecord { Key = fixture.GenerateNextKey<int>(), Int = 5, Vector = new([0, 0, 0, 0]) };
+
+        await Assert.ThrowsAsync<ArgumentException>(() => collection.UpsertAsync([valid, zeros]));
+        await Assert.ThrowsAsync<ArgumentException>(async () => await collection.SearchAsync(zeros.Vector, top: 1).ToListAsync());
+
+        // No record of the rejected batch is stored.
+        Assert.Empty(await collection.GetAsync([valid.Key, zeros.Key]).ToListAsync());
+        Assert.Equal([0, 1, 2, 3], (await collection.SearchAsync(s_searchVector, top: 6).ToListAsync()).Select(r => r.Record.Int));
+    }
+
+    // Earlier versions of the provider stored the vectors of zeros.
+    [Theory]
+    [InlineData(DistanceFunction.CosineSimilarity)]
+    [InlineData(DistanceFunction.CosineDistance)]
+    public async Task Cosine_has_no_score_for_a_stored_vector_of_zeros(string distanceFunction)
+    {
+        using var collection = await this.CreateCollectionAsync(distanceFunction, [s_searchVector]);
+        using (var connection = new SqliteConnection(SqliteTestStore.Instance.ConnectionString))
+        {
+            await connection.OpenAsync();
+            connection.LoadVector();
+            using var command = connection.CreateCommand();
+            command.CommandText = $"UPDATE \"vec_{fixture.CollectionName}\" SET \"Vector\" = zeroblob(16)";
+            Assert.Equal(1, await command.ExecuteNonQueryAsync());
+        }
 
         Assert.Null(Assert.Single(await collection.SearchAsync(s_searchVector, top: 1).ToListAsync()).Score);
         Assert.Empty(await collection.SearchAsync(s_searchVector, top: 1, new() { ScoreThreshold = 0 }).ToListAsync());

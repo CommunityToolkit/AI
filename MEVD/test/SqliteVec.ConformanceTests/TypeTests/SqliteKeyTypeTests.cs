@@ -25,6 +25,8 @@ public class SqliteKeyTypeTests(SqliteKeyTypeTests.Fixture fixture)
     [Theory]
     [InlineData(typeof(int), new float[] { 1, 0 }, typeof(VectorStoreException))]
     [InlineData(typeof(long), new float[] { 1, 0 }, typeof(VectorStoreException))]
+    [InlineData(typeof(int), new float[] { 0, 0, 0 }, typeof(ArgumentException))]
+    [InlineData(typeof(long), new float[] { 0, 0, 0 }, typeof(ArgumentException))]
     public async Task Failed_upsert_resets_the_generated_keys(Type keyType, float[] invalidVector, Type expectedException)
     {
         using var collection = fixture.TestStore.DefaultVectorStore.GetDynamicCollection("FailedUpsert", new()

@@ -270,7 +270,7 @@ public sealed class SqliteCommandBuilderTests : IDisposable
         SqliteCommandBuilder.SetInsertParameterValues(command, properties, isRecordKeyDatabaseGenerated: false, record, recordIndex: 1, generatedEmbeddings);
 
         // Assert - The generated embedding at the record's batch index should be used instead of the value in the record's Embedding property.
-        Assert.Equal(SqlitePropertyMapping.MapVectorForStorageModel(embeddings), (byte[])command.Parameters["@Embedding"].Value!);
+        Assert.Equal(SqlitePropertyMapping.MapVectorForStorageModel(embeddings, vectorProperty), (byte[])command.Parameters["@Embedding"].Value!);
     }
 
     [Fact]

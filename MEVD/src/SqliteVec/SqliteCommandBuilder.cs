@@ -245,9 +245,9 @@ internal static class SqliteCommandBuilder
 
                         value = value switch
                         {
-                            ReadOnlyMemory<float> m => SqlitePropertyMapping.MapVectorForStorageModel(m),
-                            Embedding<float> e => SqlitePropertyMapping.MapVectorForStorageModel(e.Vector),
-                            float[] a => SqlitePropertyMapping.MapVectorForStorageModel(a),
+                            ReadOnlyMemory<float> m => SqlitePropertyMapping.MapVectorForStorageModel(m, vectorProperty),
+                            Embedding<float> e => SqlitePropertyMapping.MapVectorForStorageModel(e.Vector, vectorProperty),
+                            float[] a => SqlitePropertyMapping.MapVectorForStorageModel(a, vectorProperty),
                             null => null,
 
                             _ => throw new InvalidOperationException($"Retrieved value for vector property '{property.StorageName}' which is not a ReadOnlyMemory<float> ('{value?.GetType().Name}').")

@@ -206,7 +206,7 @@ public class SqliteCollection<TKey, TRecord> : VectorStoreCollection<TKey, TReco
                 : throw new InvalidOperationException(VectorDataStrings.IncompatibleEmbeddingGeneratorWasConfiguredForInputType(typeof(TInput), vectorProperty.EmbeddingGenerator.GetType()))
         };
 
-        var mappedArray = SqlitePropertyMapping.MapVectorForStorageModel(vector);
+        var mappedArray = SqlitePropertyMapping.MapVectorForStorageModel(vector, vectorProperty);
 
         // Simulating skip/offset logic locally, since OFFSET can work only with LIMIT in combination
         // and LIMIT is not supported in vector search extension, instead of LIMIT - "k" parameter is used.
@@ -440,7 +440,7 @@ public class SqliteCollection<TKey, TRecord> : VectorStoreCollection<TKey, TReco
         {
             if (recordCounter >= searchOptions.Skip)
             {
-                // The cosine distance is NULL when one of the two vectors is all zeros: there is no score then.
+                // The cosine distance is NULL for a stored vector of zeros, which earlier versions accepted: there is no score then.
                 var distance = SqlitePropertyMapping.GetPropertyValue<double?>(reader, distanceColumnName);
                 var record = _mapper.MapFromStorageToDataModel(reader, searchOptions.IncludeVectors);
 

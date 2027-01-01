@@ -22,12 +22,29 @@ public sealed class SqlitePropertyMappingTests
         var vector = new ReadOnlyMemory<float>([1.1f, 2.2f, 3.3f, 4.4f]);
 
         // Act
-        var storageModelVector = SqlitePropertyMapping.MapVectorForStorageModel(vector);
+        var storageModelVector = SqlitePropertyMapping.MapVectorForStorageModel(vector, VectorProperty(null));
 
         // Assert
         Assert.IsType<byte[]>(storageModelVector);
         Assert.True(storageModelVector.Length > 0);
     }
+
+    [Theory]
+    [InlineData(null, 0)]
+    [InlineData(DistanceFunction.CosineDistance, 0)]
+    [InlineData(DistanceFunction.CosineSimilarity, 0)]
+    [InlineData(DistanceFunction.CosineDistance, 1e-30f)]
+    [InlineData(DistanceFunction.CosineDistance, float.NaN)]
+    [InlineData(DistanceFunction.CosineDistance, float.PositiveInfinity)]
+    public void MapVectorForStorageModelThrowsForVectorWithoutCosineDistance(string? distanceFunction, float value)
+        => Assert.Throws<ArgumentException>(
+            () => SqlitePropertyMapping.MapVectorForStorageModel(new float[] { value, 0 }, VectorProperty(distanceFunction)));
+
+    [Theory]
+    [InlineData(DistanceFunction.ManhattanDistance)]
+    [InlineData(DistanceFunction.EuclideanDistance)]
+    public void MapVectorForStorageModelAcceptsZerosForOtherDistances(string distanceFunction)
+        => Assert.Equal(new byte[8], SqlitePropertyMapping.MapVectorForStorageModel(new float[] { 0, 0 }, VectorProperty(distanceFunction)));
 
     [Theory]
     [InlineData(true)]
