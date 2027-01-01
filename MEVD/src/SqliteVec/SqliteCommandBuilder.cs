@@ -368,8 +368,7 @@ internal static class SqliteCommandBuilder
             builder.Append("ORDER BY ").AppendIdentifier(vectorTableName).Append('.').AppendIdentifier(DistancePropertyName).AppendLine();
         }
 
-        builder.AppendLimits(top, skip);
-
+        // The subquery already applies top and skip.
         command.CommandText = builder.ToString();
 
         return command;
