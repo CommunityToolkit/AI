@@ -4,6 +4,7 @@
 using System.Data.Common;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Text;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.AI;
@@ -306,8 +307,6 @@ internal static class SqliteCommandBuilder
         int skip = 0,
         double? scoreThreshold = null)
     {
-        const string SubqueryName = "subquery";
-
         var builder = new StringBuilder();
 
         var subqueryCommand = BuildSelectDataCommand(
@@ -323,7 +322,7 @@ internal static class SqliteCommandBuilder
 
         var queryExtraFilter = new StringBuilder()
             .AppendIdentifier(vectorTableName).Append('.').AppendIdentifier(keyColumnName)
-            .Append(" IN (SELECT ").AppendIdentifier(keyColumnName).Append(" FROM ").Append(SubqueryName).Append(')')
+            .Append(" IN (SELECT ").AppendIdentifier(keyColumnName).Append(" FROM (").Append(subqueryCommand.CommandText).Append("))")
             .ToString();
         var (command, whereClause) = GetCommandWithWhereClause(connection, conditions, queryExtraFilter, []);
 
@@ -332,13 +331,12 @@ internal static class SqliteCommandBuilder
             command.Parameters.Add(parameter);
         }
 
-        builder.Append("WITH ").Append(SubqueryName).Append(" AS (").Append(subqueryCommand.CommandText).AppendLine(") ");
-
         builder.Append("SELECT ");
         builder.AppendColumnNames(includeVectors: true, model.Properties, vectorTableName, dataTableName);
         if (includeDistance)
         {
-            builder.Append(", ").AppendIdentifier(vectorTableName).Append('.').AppendIdentifier(DistancePropertyName).AppendLine();
+            builder.Append(", ").AppendIdentifier(vectorTableName).Append('.').AppendIdentifier(DistancePropertyName)
+                .Append(" AS ").AppendIdentifier(GetDistanceColumnName(model)).AppendLine();
         }
         builder.Append("FROM ").AppendIdentifier(vectorTableName).AppendLine();
         builder.Append("INNER JOIN ").AppendIdentifier(dataTableName).Append(" ON ")
@@ -408,6 +406,21 @@ internal static class SqliteCommandBuilder
         command.Parameters.Add(new SqliteParameter { ParameterName = KeyParameterName });
 
         return command;
+    }
+
+    /// <summary>
+    /// Gets the name of the distance column in the search results. The results are read by column name,
+    /// so it can't be the storage name of a property.
+    /// </summary>
+    internal static string GetDistanceColumnName(CollectionModel model)
+    {
+        string name = DistancePropertyName;
+        for (int i = 1; model.Properties.Any(p => string.Equals(p.StorageName, name, StringComparison.OrdinalIgnoreCase)); i++)
+        {
+            name = DistancePropertyName + "_" + i.ToString(CultureInfo.InvariantCulture);
+        }
+
+        return name;
     }
 
     /// <summary>

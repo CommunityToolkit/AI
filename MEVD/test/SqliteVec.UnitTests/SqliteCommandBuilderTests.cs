@@ -439,6 +439,21 @@ public sealed class SqliteCommandBuilderTests : IDisposable
         Assert.Equal(30, command.Parameters[3].Value);
     }
 
+    [Theory]
+    [InlineData(new string[0], "distance")]
+    [InlineData(new[] { "Distance" }, "distance_1")]
+    [InlineData(new[] { "distance", "DISTANCE_1" }, "distance_2")]
+    public void GetDistanceColumnNameSkipsTheStorageNamesOfTheRecord(string[] dataStorageNames, string expectedName)
+    {
+        // Arrange
+        List<VectorStoreProperty> properties = [new VectorStoreKeyProperty("Id", typeof(string))];
+        properties.AddRange(dataStorageNames.Select(name => new VectorStoreDataProperty(name, typeof(double))));
+        properties.Add(new VectorStoreVectorProperty("Embedding", typeof(ReadOnlyMemory<float>), 3));
+
+        // Act & Assert
+        Assert.Equal(expectedName, SqliteCommandBuilder.GetDistanceColumnName(BuildModel(properties)));
+    }
+
     [Fact]
     public void ItBuildsDeleteCommand()
     {
