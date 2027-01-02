@@ -665,7 +665,7 @@ public class SqlServerCommandBuilderTests
                 ORDER BY s.[distance]
             ) AS similar_documents
         ),
-        """, command.CommandText.Replace("\r\n", "\n"));
+        """.ReplaceLineEndings(), command.CommandText.ReplaceLineEndings());
     }
 
     [Fact]
@@ -702,7 +702,7 @@ public class SqlServerCommandBuilderTests
                 WHERE w.[embedding] IS NOT NULL
                 AND (w.[name] = 'test')
                 ORDER BY cosine_distance
-        """, command.CommandText.Replace("\r\n", "\n"));
+        """.ReplaceLineEndings(), command.CommandText.ReplaceLineEndings());
     }
 
     [Fact]
