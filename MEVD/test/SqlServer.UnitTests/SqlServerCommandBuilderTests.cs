@@ -650,9 +650,22 @@ public class SqlServerCommandBuilderTests
             new SqlVector<float>(new float[] { 1f, 2f, 3f }),
             "keyword");
 
-        Assert.Contains("SELECT TOP(@candidateCount) WITH APPROXIMATE", command.CommandText);
-        Assert.Contains("WHERE (t.[name] = 'test')", command.CommandText);
-        Assert.Contains("VECTOR_SEARCH(TABLE =", command.CommandText);
+        Assert.Contains(
+        """
+        semantic_search AS (
+            SELECT
+                [key],
+                RANK() OVER (ORDER BY [distance]) AS [rank]
+            FROM (
+                SELECT TOP(@candidateCount) WITH APPROXIMATE
+                    t.[id] AS [key],
+                    s.[distance]
+                FROM VECTOR_SEARCH(TABLE = [schema].[table] AS t, COLUMN = [embedding], SIMILAR_TO = @vector, METRIC = 'COSINE') AS s
+                WHERE (t.[name] = 'test')
+                ORDER BY s.[distance]
+            ) AS similar_documents
+        ),
+        """, command.CommandText.Replace("\r\n", "\n"));
     }
 
     [Fact]

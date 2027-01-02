@@ -657,14 +657,16 @@ internal static class SqlServerCommandBuilder
         // Build the hybrid search query using CTEs with Reciprocal Rank Fusion (RRF)
         // Reference: https://github.com/Azure-Samples/azure-sql-db-openai/blob/main/vector-embeddings/07-hybrid-search.sql
 
+        // The key is [key] inside the CTEs, so its storage name can't clash with their other columns.
+
         // CTE 1: Keyword search using FREETEXTTABLE
         sb.AppendLine("WITH keyword_search AS (");
         sb.AppendLine("    SELECT TOP(@candidateCount)");
-        sb.Append("        ").AppendIdentifier(model.KeyProperty.StorageName).AppendLine(",");
+        sb.AppendLine("        [key],");
         sb.AppendLine("        RANK() OVER (ORDER BY ft_rank DESC) AS [rank]");
         sb.AppendLine("    FROM (");
         sb.AppendLine("        SELECT TOP(@candidateCount)");
-        sb.Append("            w.").AppendIdentifier(model.KeyProperty.StorageName).AppendLine(",");
+        sb.Append("            w.").AppendIdentifier(model.KeyProperty.StorageName).AppendLine(" AS [key],");
         sb.AppendLine("            ftt.[RANK] AS ft_rank");
         sb.Append("        FROM ").AppendTableName(schema, tableName).AppendLine(" w");
         sb.Append("        INNER JOIN FREETEXTTABLE(").AppendTableName(schema, tableName).Append(", ")
@@ -693,12 +695,16 @@ internal static class SqlServerCommandBuilder
         {
             // Use VECTOR_SEARCH() for approximate nearest neighbor search with a vector index.
             // The latest version vector indexes require SELECT TOP(N) WITH APPROXIMATE instead of the deprecated TOP_N parameter.
+            // APPROXIMATE can't be in the same SELECT as a window function, so the rank is computed outside.
             sb.AppendLine("semantic_search AS (");
-            sb.AppendLine("    SELECT TOP(@candidateCount) WITH APPROXIMATE");
-            sb.Append("        t.").AppendIdentifier(model.KeyProperty.StorageName).AppendLine(",");
-            sb.AppendLine("        RANK() OVER (ORDER BY s.[distance]) AS [rank]");
-            sb.AppendLine("    FROM VECTOR_SEARCH(TABLE = ");
-            sb.Append("        ").AppendTableName(schema, tableName);
+            sb.AppendLine("    SELECT");
+            sb.AppendLine("        [key],");
+            sb.AppendLine("        RANK() OVER (ORDER BY [distance]) AS [rank]");
+            sb.AppendLine("    FROM (");
+            sb.AppendLine("        SELECT TOP(@candidateCount) WITH APPROXIMATE");
+            sb.Append("            t.").AppendIdentifier(model.KeyProperty.StorageName).AppendLine(" AS [key],");
+            sb.AppendLine("            s.[distance]");
+            sb.Append("        FROM VECTOR_SEARCH(TABLE = ").AppendTableName(schema, tableName);
             sb.Append(" AS t, COLUMN = ").AppendIdentifier(vectorProperty.StorageName);
             sb.Append(", SIMILAR_TO = @vector, METRIC = '").Append(distanceMetric).AppendLine("') AS s");
 
@@ -707,6 +713,7 @@ internal static class SqlServerCommandBuilder
             if (options.Filter is not null)
             {
                 int filterParamStart = command.Parameters.Count;
+                sb.Append("        ");
                 SqlServerFilterTranslator translator = new(model, options.Filter, sb, startParamIndex: filterParamStart, tableAlias: "t");
                 translator.Translate(appendWhere: true);
                 foreach (object parameter in translator.ParameterValues)
@@ -716,7 +723,8 @@ internal static class SqlServerCommandBuilder
                 sb.AppendLine();
             }
 
-            sb.AppendLine("    ORDER BY s.[distance]");
+            sb.AppendLine("        ORDER BY s.[distance]");
+            sb.AppendLine("    ) AS similar_documents");
             sb.AppendLine("),");
         }
         else
@@ -724,11 +732,11 @@ internal static class SqlServerCommandBuilder
             // Use VECTOR_DISTANCE() for exact brute-force search (flat index / no index)
             sb.AppendLine("semantic_search AS (");
             sb.AppendLine("    SELECT TOP(@candidateCount)");
-            sb.Append("        ").AppendIdentifier(model.KeyProperty.StorageName).AppendLine(",");
+            sb.AppendLine("        [key],");
             sb.AppendLine("        RANK() OVER (ORDER BY cosine_distance) AS [rank]");
             sb.AppendLine("    FROM (");
             sb.AppendLine("        SELECT TOP(@candidateCount)");
-            sb.Append("            w.").AppendIdentifier(model.KeyProperty.StorageName).AppendLine(",");
+            sb.Append("            w.").AppendIdentifier(model.KeyProperty.StorageName).AppendLine(" AS [key],");
             sb.Append("            VECTOR_DISTANCE('").Append(distanceMetric).Append("', ")
                 .AppendIdentifier(vectorProperty.StorageName)
                 .Append(", CAST(@vector AS VECTOR(").Append(vector.Length).AppendLine("))) AS cosine_distance");
@@ -760,16 +768,14 @@ internal static class SqlServerCommandBuilder
         // CTE 3: Combined results with RRF scoring
         sb.AppendLine("hybrid_result AS (");
         sb.AppendLine("    SELECT");
-        sb.Append("        COALESCE(ss.").AppendIdentifier(model.KeyProperty.StorageName)
-            .Append(", ks.").AppendIdentifier(model.KeyProperty.StorageName).AppendLine(") AS combined_key,");
+        sb.AppendLine("        COALESCE(ss.[key], ks.[key]) AS combined_key,");
         sb.AppendLine("        ss.[rank] AS semantic_rank,");
         sb.AppendLine("        ks.[rank] AS keyword_rank,");
         // Cast to FLOAT to match the expected return type in C# (double)
         // Use @rrfK as the RRF constant (typically 60)
         sb.AppendLine("        CAST(COALESCE(1.0 / (@rrfK + ss.[rank]), 0.0) + COALESCE(1.0 / (@rrfK + ks.[rank]), 0.0) AS FLOAT) AS [score]");
         sb.AppendLine("    FROM semantic_search ss");
-        sb.Append("    FULL OUTER JOIN keyword_search ks ON ss.").AppendIdentifier(model.KeyProperty.StorageName)
-            .Append(" = ks.").AppendIdentifier(model.KeyProperty.StorageName).AppendLine();
+        sb.AppendLine("    FULL OUTER JOIN keyword_search ks ON ss.[key] = ks.[key]");
         sb.AppendLine(")");
 
         // Final SELECT joining back to the main table
