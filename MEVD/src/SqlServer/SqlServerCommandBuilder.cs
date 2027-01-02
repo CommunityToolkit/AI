@@ -475,21 +475,37 @@ internal static class SqlServerCommandBuilder
 
         StringBuilder sb = new(200);
 
+        // The distance is the only column of 's', so s.[distance] can't clash with a property, whatever its storage name is.
+        // With CROSS APPLY, WHERE and ORDER BY use the distance without repeating VECTOR_DISTANCE().
         sb.Append("SELECT ");
-        sb.AppendIdentifiers(model.Properties, includeVectors: options.IncludeVectors);
+        sb.AppendIdentifiers(model.Properties, prefix: "t.", includeVectors: options.IncludeVectors);
         sb.AppendLine(",");
-        sb.Append("VECTOR_DISTANCE('").Append(distanceMetric).Append("', ").AppendIdentifier(vectorProperty.StorageName)
-            .Append(", CAST(@vector AS VECTOR(").Append(vector.Length).AppendLine("))) AS [score]");
+        sb.AppendLine("s.[distance] AS [score]");
         sb.Append("FROM ");
         sb.AppendTableName(schema, tableName);
-        sb.AppendLine();
+        sb.AppendLine(" AS t");
+        sb.Append("CROSS APPLY (SELECT VECTOR_DISTANCE('").Append(distanceMetric).Append("', t.").AppendIdentifier(vectorProperty.StorageName)
+            .Append(", CAST(@vector AS VECTOR(").Append(vector.Length).AppendLine("))) AS [distance]) AS s");
+
+        // The distance of a record without a vector is NULL, and SQL Server sorts NULL first. Both conditions leave it out.
+        if (options.ScoreThreshold is not null)
+        {
+            // For SQL Server, all distance metrics return a distance (lower = more similar), so we filter with <=.
+            command.Parameters.AddWithValue("@scoreThreshold", options.ScoreThreshold!.Value);
+            sb.AppendLine("WHERE s.[distance] <= @scoreThreshold");
+        }
+        else
+        {
+            sb.Append("WHERE t.").AppendIdentifier(vectorProperty.StorageName).AppendLine(" IS NOT NULL");
+        }
 
         if (options.Filter is not null)
         {
             int startParamIndex = command.Parameters.Count;
 
-            SqlServerFilterTranslator translator = new(model, options.Filter, sb, startParamIndex: startParamIndex);
-            translator.Translate(appendWhere: true);
+            sb.Append("AND ");
+            SqlServerFilterTranslator translator = new(model, options.Filter, sb, startParamIndex: startParamIndex, tableAlias: "t");
+            translator.Translate(appendWhere: false);
             List<object> parameters = translator.ParameterValues;
 
             foreach (object parameter in parameters)
@@ -500,20 +516,7 @@ internal static class SqlServerCommandBuilder
             sb.AppendLine();
         }
 
-        // If score threshold is specified, wrap in a subquery to filter on the pre-calculated score
-        // This avoids calculating VECTOR_DISTANCE() twice.
-        if (options.ScoreThreshold is not null)
-        {
-            // For SQL Server, all distance metrics return a distance (lower = more similar), so we filter with <=.
-            command.Parameters.AddWithValue("@scoreThreshold", options.ScoreThreshold!.Value);
-
-            var innerQuery = sb.ToString();
-            sb.Clear();
-            sb.Append("SELECT * FROM (").Append(innerQuery).AppendLine(") AS [inner]");
-            sb.AppendLine("WHERE [score] <= @scoreThreshold");
-        }
-
-        sb.AppendFormat("ORDER BY [score] {0}", sorting);
+        sb.AppendFormat("ORDER BY s.[distance] {0}", sorting);
         sb.AppendLine();
         // Negative Skip and Top values are rejected by the VectorSearchOptions property setters.
         // 0 is a legal value for OFFSET.
@@ -544,10 +547,23 @@ internal static class SqlServerCommandBuilder
 
         // When skip > 0, we need a subquery since TOP and OFFSET/FETCH can't coexist in the same SELECT.
         bool needsSubquery = options.Skip > 0;
+        int columnCount = 0;
 
         if (needsSubquery)
         {
-            sb.Append("SELECT * FROM (");
+            // The columns of a subquery need distinct names, and the distance could clash with a property.
+            // So the properties are numbered inside ([c0], [c1]...) and get their storage names back here.
+            sb.Append("SELECT ");
+            foreach (var property in model.Properties)
+            {
+                if (options.IncludeVectors || property is not VectorPropertyModel)
+                {
+                    sb.Append("[inner].[c").Append(columnCount++).Append("] AS ").AppendIdentifier(property.StorageName).Append(',');
+                }
+            }
+            sb.AppendLine();
+            sb.AppendLine("[inner].[distance] AS [score]");
+            sb.Append("FROM (");
         }
 
         // VECTOR_SEARCH returns all columns from the table plus a 'distance' column.
@@ -587,14 +603,18 @@ internal static class SqlServerCommandBuilder
             sb.AppendLine("s.[distance] <= @scoreThreshold");
         }
 
-        sb.AppendFormat("ORDER BY [score] {0}", sorting);
+        sb.AppendFormat("ORDER BY s.[distance] {0}", sorting);
 
         if (needsSubquery)
         {
             sb.AppendLine();
-            sb.Append(") AS [inner]");
-            sb.AppendLine();
-            sb.AppendFormat("ORDER BY [score] {0}", sorting);
+            sb.Append(") AS [inner](");
+            for (int i = 0; i < columnCount; i++)
+            {
+                sb.Append("[c").Append(i).Append("],");
+            }
+            sb.AppendLine("[distance])");
+            sb.AppendFormat("ORDER BY [inner].[distance] {0}", sorting);
             sb.AppendLine();
             sb.AppendFormat("OFFSET {0} ROWS FETCH NEXT {1} ROWS ONLY;", options.Skip, top);
         }
@@ -637,14 +657,16 @@ internal static class SqlServerCommandBuilder
         // Build the hybrid search query using CTEs with Reciprocal Rank Fusion (RRF)
         // Reference: https://github.com/Azure-Samples/azure-sql-db-openai/blob/main/vector-embeddings/07-hybrid-search.sql
 
+        // The key is [key] inside the CTEs, so its storage name can't clash with their other columns.
+
         // CTE 1: Keyword search using FREETEXTTABLE
         sb.AppendLine("WITH keyword_search AS (");
         sb.AppendLine("    SELECT TOP(@candidateCount)");
-        sb.Append("        ").AppendIdentifier(model.KeyProperty.StorageName).AppendLine(",");
+        sb.AppendLine("        [key],");
         sb.AppendLine("        RANK() OVER (ORDER BY ft_rank DESC) AS [rank]");
         sb.AppendLine("    FROM (");
         sb.AppendLine("        SELECT TOP(@candidateCount)");
-        sb.Append("            w.").AppendIdentifier(model.KeyProperty.StorageName).AppendLine(",");
+        sb.Append("            w.").AppendIdentifier(model.KeyProperty.StorageName).AppendLine(" AS [key],");
         sb.AppendLine("            ftt.[RANK] AS ft_rank");
         sb.Append("        FROM ").AppendTableName(schema, tableName).AppendLine(" w");
         sb.Append("        INNER JOIN FREETEXTTABLE(").AppendTableName(schema, tableName).Append(", ")
@@ -673,12 +695,16 @@ internal static class SqlServerCommandBuilder
         {
             // Use VECTOR_SEARCH() for approximate nearest neighbor search with a vector index.
             // The latest version vector indexes require SELECT TOP(N) WITH APPROXIMATE instead of the deprecated TOP_N parameter.
+            // APPROXIMATE can't be in the same SELECT as a window function, so the rank is computed outside.
             sb.AppendLine("semantic_search AS (");
-            sb.AppendLine("    SELECT TOP(@candidateCount) WITH APPROXIMATE");
-            sb.Append("        t.").AppendIdentifier(model.KeyProperty.StorageName).AppendLine(",");
-            sb.AppendLine("        RANK() OVER (ORDER BY s.[distance]) AS [rank]");
-            sb.AppendLine("    FROM VECTOR_SEARCH(TABLE = ");
-            sb.Append("        ").AppendTableName(schema, tableName);
+            sb.AppendLine("    SELECT");
+            sb.AppendLine("        [key],");
+            sb.AppendLine("        RANK() OVER (ORDER BY [distance]) AS [rank]");
+            sb.AppendLine("    FROM (");
+            sb.AppendLine("        SELECT TOP(@candidateCount) WITH APPROXIMATE");
+            sb.Append("            t.").AppendIdentifier(model.KeyProperty.StorageName).AppendLine(" AS [key],");
+            sb.AppendLine("            s.[distance]");
+            sb.Append("        FROM VECTOR_SEARCH(TABLE = ").AppendTableName(schema, tableName);
             sb.Append(" AS t, COLUMN = ").AppendIdentifier(vectorProperty.StorageName);
             sb.Append(", SIMILAR_TO = @vector, METRIC = '").Append(distanceMetric).AppendLine("') AS s");
 
@@ -687,6 +713,7 @@ internal static class SqlServerCommandBuilder
             if (options.Filter is not null)
             {
                 int filterParamStart = command.Parameters.Count;
+                sb.Append("        ");
                 SqlServerFilterTranslator translator = new(model, options.Filter, sb, startParamIndex: filterParamStart, tableAlias: "t");
                 translator.Translate(appendWhere: true);
                 foreach (object parameter in translator.ParameterValues)
@@ -696,7 +723,8 @@ internal static class SqlServerCommandBuilder
                 sb.AppendLine();
             }
 
-            sb.AppendLine("    ORDER BY s.[distance]");
+            sb.AppendLine("        ORDER BY s.[distance]");
+            sb.AppendLine("    ) AS similar_documents");
             sb.AppendLine("),");
         }
         else
@@ -704,15 +732,17 @@ internal static class SqlServerCommandBuilder
             // Use VECTOR_DISTANCE() for exact brute-force search (flat index / no index)
             sb.AppendLine("semantic_search AS (");
             sb.AppendLine("    SELECT TOP(@candidateCount)");
-            sb.Append("        ").AppendIdentifier(model.KeyProperty.StorageName).AppendLine(",");
+            sb.AppendLine("        [key],");
             sb.AppendLine("        RANK() OVER (ORDER BY cosine_distance) AS [rank]");
             sb.AppendLine("    FROM (");
             sb.AppendLine("        SELECT TOP(@candidateCount)");
-            sb.Append("            w.").AppendIdentifier(model.KeyProperty.StorageName).AppendLine(",");
+            sb.Append("            w.").AppendIdentifier(model.KeyProperty.StorageName).AppendLine(" AS [key],");
             sb.Append("            VECTOR_DISTANCE('").Append(distanceMetric).Append("', ")
                 .AppendIdentifier(vectorProperty.StorageName)
                 .Append(", CAST(@vector AS VECTOR(").Append(vector.Length).AppendLine("))) AS cosine_distance");
             sb.Append("        FROM ").AppendTableName(schema, tableName).AppendLine(" w");
+            // A record without a vector has no rank in the semantic search. The keyword search can still find it.
+            sb.Append("        WHERE w.").AppendIdentifier(vectorProperty.StorageName).AppendLine(" IS NOT NULL");
 
             // Apply filter to semantic search if specified
             if (options.Filter is not null)
@@ -720,8 +750,9 @@ internal static class SqlServerCommandBuilder
                 // We need to re-translate the filter for the semantic search CTE
                 // The parameters are already added from keyword search, so we start fresh for this CTE
                 int filterParamStart = command.Parameters.Count;
+                sb.Append("        AND ");
                 SqlServerFilterTranslator translator = new(model, options.Filter, sb, startParamIndex: filterParamStart, tableAlias: "w");
-                translator.Translate(appendWhere: true);
+                translator.Translate(appendWhere: false);
                 foreach (object parameter in translator.ParameterValues)
                 {
                     command.AddParameter(property: null, $"@_{filterParamStart++}", parameter);
@@ -737,16 +768,14 @@ internal static class SqlServerCommandBuilder
         // CTE 3: Combined results with RRF scoring
         sb.AppendLine("hybrid_result AS (");
         sb.AppendLine("    SELECT");
-        sb.Append("        COALESCE(ss.").AppendIdentifier(model.KeyProperty.StorageName)
-            .Append(", ks.").AppendIdentifier(model.KeyProperty.StorageName).AppendLine(") AS combined_key,");
+        sb.AppendLine("        COALESCE(ss.[key], ks.[key]) AS combined_key,");
         sb.AppendLine("        ss.[rank] AS semantic_rank,");
         sb.AppendLine("        ks.[rank] AS keyword_rank,");
         // Cast to FLOAT to match the expected return type in C# (double)
         // Use @rrfK as the RRF constant (typically 60)
         sb.AppendLine("        CAST(COALESCE(1.0 / (@rrfK + ss.[rank]), 0.0) + COALESCE(1.0 / (@rrfK + ks.[rank]), 0.0) AS FLOAT) AS [score]");
         sb.AppendLine("    FROM semantic_search ss");
-        sb.Append("    FULL OUTER JOIN keyword_search ks ON ss.").AppendIdentifier(model.KeyProperty.StorageName)
-            .Append(" = ks.").AppendIdentifier(model.KeyProperty.StorageName).AppendLine();
+        sb.AppendLine("    FULL OUTER JOIN keyword_search ks ON ss.[key] = ks.[key]");
         sb.AppendLine(")");
 
         // Final SELECT joining back to the main table

@@ -749,17 +749,13 @@ public class SqlServerCollection<TKey, TRecord>
                 () => command.ExecuteReaderAsync(cancellationToken),
                 cancellationToken).ConfigureAwait(false);
 
-            int scoreIndex = -1;
+            // The score is always the last column. Its name could also be the storage name of a property.
+            int scoreIndex = reader.FieldCount - 1;
             while (await reader.ReadWithErrorHandlingAsync(
                 this._collectionMetadata,
                 operationName: "VectorizedSearch",
                 cancellationToken).ConfigureAwait(false))
             {
-                if (scoreIndex < 0)
-                {
-                    scoreIndex = reader.GetOrdinal("score");
-                }
-
                 yield return new VectorSearchResult<TRecord>(
                     this._mapper.MapFromStorageToDataModel(reader, includeVectors),
                     reader.GetDouble(scoreIndex));
@@ -786,17 +782,13 @@ public class SqlServerCollection<TKey, TRecord>
                 () => command.ExecuteReaderAsync(cancellationToken),
                 cancellationToken).ConfigureAwait(false);
 
-            int scoreIndex = -1;
+            // The score is always the last column. Its name could also be the storage name of a property.
+            int scoreIndex = reader.FieldCount - 1;
             while (await reader.ReadWithErrorHandlingAsync(
                 this._collectionMetadata,
                 operationName: "HybridSearch",
                 cancellationToken).ConfigureAwait(false))
             {
-                if (scoreIndex < 0)
-                {
-                    scoreIndex = reader.GetOrdinal("score");
-                }
-
                 yield return new VectorSearchResult<TRecord>(
                     this._mapper.MapFromStorageToDataModel(reader, options.IncludeVectors),
                     reader.GetDouble(scoreIndex));
