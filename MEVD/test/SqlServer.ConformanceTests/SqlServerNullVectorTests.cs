@@ -31,7 +31,10 @@ public class SqlServerNullVectorTests(SqlServerNullVectorTests.Fixture fixture) 
             Assert.Equal([1, 3], await SearchAsync(new() { ScoreThreshold = 2 }));
             Assert.Equal([3], await SearchAsync(new() { Filter = r => r.Id == 2 || r.Id == 3 }));
 
-            Assert.Null((await collection.GetAsync(2, new() { IncludeVectors = true }))!.Embedding);
+            var withVector = await collection.GetAsync(1, new() { IncludeVectors = true });
+            var withoutVector = await collection.GetAsync(2, new() { IncludeVectors = true });
+            Assert.Equal([1, 0, 0], withVector!.Embedding!.Value.ToArray());
+            Assert.Null(withoutVector!.Embedding);
         }
         finally
         {

@@ -38,7 +38,7 @@ internal sealed class SqlServerMapper<TRecord>(CollectionModel model)
                     {
                         var vector = reader.GetFieldValue<SqlVector<float>>(ordinal);
 
-                        property.SetValueAsObject(record, property.Type switch
+                        property.SetValueAsObject(record, (Nullable.GetUnderlyingType(property.Type) ?? property.Type) switch
                         {
                             var t when t == typeof(SqlVector<float>) => vector,
                             var t when t == typeof(ReadOnlyMemory<float>) => vector.Memory,
