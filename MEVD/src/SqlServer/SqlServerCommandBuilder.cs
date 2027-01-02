@@ -487,12 +487,25 @@ internal static class SqlServerCommandBuilder
         sb.Append("CROSS APPLY (SELECT VECTOR_DISTANCE('").Append(distanceMetric).Append("', t.").AppendIdentifier(vectorProperty.StorageName)
             .Append(", CAST(@vector AS VECTOR(").Append(vector.Length).AppendLine("))) AS [distance]) AS s");
 
+        // The distance of a record without a vector is NULL, and SQL Server sorts NULL first. Both conditions leave it out.
+        if (options.ScoreThreshold is not null)
+        {
+            // For SQL Server, all distance metrics return a distance (lower = more similar), so we filter with <=.
+            command.Parameters.AddWithValue("@scoreThreshold", options.ScoreThreshold!.Value);
+            sb.AppendLine("WHERE s.[distance] <= @scoreThreshold");
+        }
+        else
+        {
+            sb.Append("WHERE t.").AppendIdentifier(vectorProperty.StorageName).AppendLine(" IS NOT NULL");
+        }
+
         if (options.Filter is not null)
         {
             int startParamIndex = command.Parameters.Count;
 
+            sb.Append("AND ");
             SqlServerFilterTranslator translator = new(model, options.Filter, sb, startParamIndex: startParamIndex, tableAlias: "t");
-            translator.Translate(appendWhere: true);
+            translator.Translate(appendWhere: false);
             List<object> parameters = translator.ParameterValues;
 
             foreach (object parameter in parameters)
@@ -501,14 +514,6 @@ internal static class SqlServerCommandBuilder
             }
 
             sb.AppendLine();
-        }
-
-        if (options.ScoreThreshold is not null)
-        {
-            // For SQL Server, all distance metrics return a distance (lower = more similar), so we filter with <=.
-            command.Parameters.AddWithValue("@scoreThreshold", options.ScoreThreshold!.Value);
-            sb.Append(options.Filter is not null ? "AND " : "WHERE ");
-            sb.AppendLine("s.[distance] <= @scoreThreshold");
         }
 
         sb.AppendFormat("ORDER BY s.[distance] {0}", sorting);
@@ -728,6 +733,8 @@ internal static class SqlServerCommandBuilder
                 .AppendIdentifier(vectorProperty.StorageName)
                 .Append(", CAST(@vector AS VECTOR(").Append(vector.Length).AppendLine("))) AS cosine_distance");
             sb.Append("        FROM ").AppendTableName(schema, tableName).AppendLine(" w");
+            // A record without a vector has no rank in the semantic search. The keyword search can still find it.
+            sb.Append("        WHERE w.").AppendIdentifier(vectorProperty.StorageName).AppendLine(" IS NOT NULL");
 
             // Apply filter to semantic search if specified
             if (options.Filter is not null)
@@ -735,8 +742,9 @@ internal static class SqlServerCommandBuilder
                 // We need to re-translate the filter for the semantic search CTE
                 // The parameters are already added from keyword search, so we start fresh for this CTE
                 int filterParamStart = command.Parameters.Count;
+                sb.Append("        AND ");
                 SqlServerFilterTranslator translator = new(model, options.Filter, sb, startParamIndex: filterParamStart, tableAlias: "w");
-                translator.Translate(appendWhere: true);
+                translator.Translate(appendWhere: false);
                 foreach (object parameter in translator.ParameterValues)
                 {
                     command.AddParameter(property: null, $"@_{filterParamStart++}", parameter);

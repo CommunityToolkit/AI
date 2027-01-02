@@ -324,6 +324,7 @@ public class SqlServerCommandBuilderTests
         s.[distance] AS [score]
         FROM [schema].[table] AS t
         CROSS APPLY (SELECT VECTOR_DISTANCE('COSINE', t.[embedding], CAST(@vector AS VECTOR(3))) AS [distance]) AS s
+        WHERE t.[embedding] IS NOT NULL
         ORDER BY s.[distance] ASC
         OFFSET 3 ROWS FETCH NEXT 5 ROWS ONLY;
         """, command.CommandText, ignoreLineEndingDifferences: true);
@@ -395,8 +396,8 @@ public class SqlServerCommandBuilderTests
         s.[distance] AS [score]
         FROM [schema].[table] AS t
         CROSS APPLY (SELECT VECTOR_DISTANCE('COSINE', t.[embedding], CAST(@vector AS VECTOR(3))) AS [distance]) AS s
-        WHERE (t.[name] = 'test')
-        AND s.[distance] <= @scoreThreshold
+        WHERE s.[distance] <= @scoreThreshold
+        AND (t.[name] = 'test')
         ORDER BY s.[distance] ASC
         OFFSET 0 ROWS FETCH NEXT 5 ROWS ONLY;
         """, command.CommandText, ignoreLineEndingDifferences: true);
@@ -652,6 +653,43 @@ public class SqlServerCommandBuilderTests
         Assert.Contains("SELECT TOP(@candidateCount) WITH APPROXIMATE", command.CommandText);
         Assert.Contains("WHERE (t.[name] = 'test')", command.CommandText);
         Assert.Contains("VECTOR_SEARCH(TABLE =", command.CommandText);
+    }
+
+    [Fact]
+    public void SelectHybrid_WithFilter()
+    {
+        var model = BuildModel(
+            [
+                new VectorStoreKeyProperty("id", typeof(long)),
+                new VectorStoreDataProperty("name", typeof(string)) { IsFullTextIndexed = true },
+                new VectorStoreVectorProperty("embedding", typeof(ReadOnlyMemory<float>), 3)
+                {
+                    DistanceFunction = DistanceFunction.CosineDistance
+                }
+            ]);
+
+        using SqlConnection connection = CreateConnection();
+
+        var options = new HybridSearchOptions<Dictionary<string, object?>>
+        {
+            Filter = d => (string)d["name"]! == "test"
+        };
+
+        using SqlCommand command = SqlServerCommandBuilder.SelectHybrid(
+            connection, "schema", "table",
+            model.VectorProperties[0], model.DataProperties.First(p => p.IsFullTextIndexed), model,
+            top: 5, options,
+            new SqlVector<float>(new float[] { 1f, 2f, 3f }),
+            "keyword");
+
+        Assert.Contains(
+        """
+                    VECTOR_DISTANCE('COSINE', [embedding], CAST(@vector AS VECTOR(3))) AS cosine_distance
+                FROM [schema].[table] w
+                WHERE w.[embedding] IS NOT NULL
+                AND (w.[name] = 'test')
+                ORDER BY cosine_distance
+        """, command.CommandText.Replace("\r\n", "\n"));
     }
 
     [Fact]
